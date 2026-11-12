@@ -94,10 +94,11 @@ conditions (e.g. periodic exchange or sponge damping).
   Stations appear on the map even with enabled = false. Each CSV row has
   its own numeric ID, so duplicate display names remain distinct.
   enabled, log_step and output_file control time-series recording.
-  TOML gauge output retains the numeric columns and appends the station
-  name as the last tab-separated field. The first column is the zero-based
-  station ID in original CSV order. Column sorting in the GUI changes
-  only the table view.
+  The tab-separated gauge header is #, lon, lat, i, j, eta, u, v.
+  # is the zero-based station ID in input order. Coordinates are degrees
+  (-999 if unavailable). Eta is w minus still-water elevation in metres.
+  Velocities use the cursor's depth-regularized conversion in m/s.
+  GUI sorting does not change output order.
   Gauge output i,j are zero-based physical indices (southwest = 0,0).
   A legacy gauge explicitly sampling a ghost has an out-of-domain index.
 * output.full: output_file supplies a basename. Each sampled solver step

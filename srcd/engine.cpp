@@ -849,36 +849,23 @@ namespace {
 
         if (!count) return;
         const auto& fileName = gaugeFile;
-		std::ofstream myfile;
-		if (!myfile.is_open()){
-			myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
-		}
-		if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
-		for (int g = 0; g < count; ++g){
-			int j = initSetting.logGauges[g].x;
-			int i = initSetting.logGauges[g].y;
+        std::ofstream myfile(fileName, std::ios::app | std::ios::ate);
+        if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
+        if (myfile.tellp() == std::streampos(0)) myfile << "#\tlon\tlat\ti\tj\teta\tu\tv\n";
+        myfile << std::setprecision(9);
+        for (int g = 0; g < count; ++g) {
+            const int j = initSetting.logGauges[g].x;
+            const int i = initSetting.logGauges[g].y;
             const char* q = static_cast<const char*>(m.msr.pData) + (packed ? 0 : size_t(j) * m.msr.RowPitch);
             const float* p = reinterpret_cast<const float*>(q) + (packed ? g : i) * 4;
-
-			double lon_deg = 0.0;
-			double lat_deg = 0.0;
-			bool ok_geo = TerrainGetCellLonLat(i, j, lon_deg, lat_deg);
-
-			if (ok_geo) {
-				myfile << g << "\t"
-					<< lon_deg << "\t" << lat_deg << "\t"
-					<< i-2 << "\t" << j-2 << "\t"
-					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3];
-			}
-			else {
-				myfile << g << "\t"
-					<< -999.0 << "\t" << -999.0 << "\t"
-					<< i-2 << "\t" << j-2 << "\t"
-					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3];
-			}
-            if (toml) myfile << "\t" << initSetting.gaugeNames[g];
-            myfile << "\n";
-		}
+            double lon, lat;
+            if (!TerrainGetCellLonLat(i, j, lon, lat)) lon = lat = -999.0;
+            const float bed = g_bottom[j * (nx + 4) + i].BA;
+            const float depth = std::max(0.0f, p[0] - bed);
+            const float eta = p[0] - initSetting.stillWaterElevation;
+            myfile << g << '\t' << lon << '\t' << lat << '\t' << i-2 << '\t' << j-2
+                   << '\t' << eta << '\t' << CalcU(depth, p[1]) << '\t' << CalcU(depth, p[2]) << '\n';
+        }
         myfile.close();
         if (!myfile) throw std::runtime_error("Cannot finish " + fileName);
 	}

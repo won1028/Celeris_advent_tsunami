@@ -2150,33 +2150,33 @@ float4 SpongeCoef(int3 idx, int2 dir, int BoundaryWidth, float seaLevel)
 {
     // Both sponge ghost layers use the updated physical edge, including at corners.
     idx.xy = clamp(idx.xy, int2(2,2), int2(boundary_nx-3,boundary_ny-3));
-    if (BoundaryWidth == 0) return txState.Load(idx);
-    LocalSamples state = load_local(idx,dir);
     float4 new_state = txState.Load(idx);
+    if (BoundaryWidth > 0) {
+        LocalSamples state = load_local(idx,dir);
 
-    float f = DoSpongeFunction(idx, dir, BoundaryWidth);
+        float f = DoSpongeFunction(idx, dir, BoundaryWidth);
 
-	float ds = (dir.x != 0) ? dx : dy;
-	float L = float(BoundaryWidth) * ds;
-	float c = sqrt(boundary_g * max(state.h_here, MIN_DEPTH));
-	float tau = max(L / c, 1e-6f);
+        float ds = (dir.x != 0) ? dx : dy;
+        float L = float(BoundaryWidth) * ds;
+        float c = sqrt(boundary_g * max(state.h_here, MIN_DEPTH));
+        float tau = max(L / c, 1e-6f);
 
-	float C1 = saturate((boundary_dt / tau) * SPONGE_C1);
-	float C2 = saturate((boundary_dt / tau) * SPONGE_C2);
-	float C3 = saturate((boundary_dt / tau) * SPONGE_C3);
+        float C1 = saturate((boundary_dt / tau) * SPONGE_C1);
+        float C2 = saturate((boundary_dt / tau) * SPONGE_C2);
+        float C3 = saturate((boundary_dt / tau) * SPONGE_C3);
 
-    // C1: Momentum
-    new_state.g -= C1 * f * state.here.g * state.wet_here;
-    new_state.b -= C1 * f * state.here.b * state.wet_here;
+        // C1: Momentum
+        new_state.g -= C1 * f * state.here.g * state.wet_here;
+        new_state.b -= C1 * f * state.here.b * state.wet_here;
 
-    // C2: viscosity
-    float2 lap = laplacian_huhv(state);
-    new_state.g += C2 * f * lap.x * state.wet_here;
-    new_state.b += C2 * f * lap.y * state.wet_here;
+        // C2: viscosity
+        float2 lap = laplacian_huhv(state);
+        new_state.g += C2 * f * lap.x * state.wet_here;
+        new_state.b += C2 * f * lap.y * state.wet_here;
 
-    // C3: eta
-    new_state.r += C3 * f * (seaLevel - state.here.r) * state.wet_here;
-
+        // C3: eta
+        new_state.r += C3 * f * (seaLevel - state.here.r) * state.wet_here;
+    }
     return new_state;
 }
 

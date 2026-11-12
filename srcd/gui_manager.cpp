@@ -36,7 +36,11 @@
 
 #define NOMINMAX
 #include "gui_manager.hpp"
+#include "engine.hpp"
 #include "settings.hpp"
+#include <algorithm>
+#include <vector>
+#include <cstdio>
 #include "terrain_heightfield.hpp"
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -49,8 +53,12 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 namespace {
-LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR)
+LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data)
 {
+    if (data && msg == WM_CLOSE) {
+        *reinterpret_cast<bool*>(data) = true;
+        return 0;
+    }
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
@@ -104,7 +112,7 @@ LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 }
 
 GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11DeviceContext* ctx, int panelWidth)
-    : context(ctx), hwnd(nullptr), width(panelWidth)
+    : context(ctx), hwnd(nullptr), width(panelWidth), device(device), mainChain(chain)
 {
     DXGI_SWAP_CHAIN_DESC desc = {};
     if (FAILED(chain->GetDesc(&desc))) throw std::runtime_error("Cannot access simulation window.");
@@ -118,8 +126,9 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
     const UINT pathLength = GetWindowsDirectoryA(windowsDir, MAX_PATH);
     if (pathLength && pathLength < MAX_PATH) {
         const std::string font = std::string(windowsDir) + "/Fonts/segoeui.ttf";
-        if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES)
-            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 16.0f, nullptr, glyphs);
+        if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 16.0f, nullptr, glyphs))
+            titleFont = ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 32.0f, nullptr, glyphs);
     }
     ImGui::StyleColorsLight();
     ImGuiStyle& style = ImGui::GetStyle();
@@ -142,10 +151,86 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
 
 GuiManager::~GuiManager()
 {
-    RemoveWindowSubclass(hwnd, GuiWindowProc, 1);
+    RemoveWindowSubclass(popup ? popup : hwnd, GuiWindowProc, 1);
+    if (popup) DestroyWindow(popup);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+}
+
+void GuiManager::changePanelHost()
+{
+    switchHost = false;
+    HWND next = hwnd;
+    if (!popup) {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.lpszClassName = L"CelerisControlPanel";
+        if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            MessageBoxW(hwnd, L"Windows could not register the control window.", L"Celeris", MB_ICONERROR);
+            return;
+        }
+        RECT bounds;
+        GetWindowRect(hwnd, &bounds);
+        next = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Celeris controls",
+            WS_OVERLAPPEDWINDOW, bounds.right - width, bounds.top, width,
+            std::max(320L, bounds.bottom - bounds.top), hwnd, nullptr, wc.hInstance, nullptr);
+        if (!next) {
+            MessageBoxW(hwnd, L"Windows could not open the control window.", L"Celeris", MB_ICONERROR);
+            return;
+        }
+        Microsoft::WRL::ComPtr<IDXGIFactory> factory;
+        DXGI_SWAP_CHAIN_DESC desc = {};
+        desc.BufferCount = 1;
+        desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.OutputWindow = next;
+        desc.SampleDesc.Count = 1;
+        desc.Windowed = TRUE;
+        if (FAILED(mainChain->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))) ||
+            FAILED(factory->CreateSwapChain(device, &desc, popupChain.GetAddressOf()))) {
+            DestroyWindow(next);
+            MessageBoxW(hwnd, L"DirectX could not create the control window surface.", L"Celeris", MB_ICONERROR);
+            return;
+        }
+    }
+    HWND old = popup ? popup : hwnd;
+    RemoveWindowSubclass(old, GuiWindowProc, 1);
+    ImGui_ImplWin32_Shutdown();
+    ImGui::GetIO().ClearInputKeys();
+    ImGui::GetIO().ClearInputMouse();
+    if (!ImGui_ImplWin32_Init(next) || !SetWindowSubclass(next, GuiWindowProc, 1,
+        next == hwnd ? 0 : reinterpret_cast<DWORD_PTR>(&switchHost)))
+        throw std::runtime_error("Could not switch the control window input.");
+    if (popup) {
+        popupTarget.Reset();
+        popupChain.Reset();
+        DestroyWindow(popup);
+        popup = nullptr;
+        popupWidth = popupHeight = 0;
+        SetFocus(hwnd);
+    } else {
+        popup = next;
+        ShowWindow(popup, SW_SHOWNORMAL);
+    }
+}
+
+void GuiManager::resizePopup()
+{
+    RECT r = {};
+    GetClientRect(popup, &r);
+    const UINT w = r.right, h = r.bottom;
+    if (!w || !h || (w == popupWidth && h == popupHeight)) return;
+    popupTarget.Reset();
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> buffer;
+    if (FAILED(popupChain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)) ||
+        FAILED(popupChain->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf()))) ||
+        FAILED(device->CreateRenderTargetView(buffer.Get(), nullptr, popupTarget.GetAddressOf())))
+        throw std::runtime_error("Could not resize the control window render surface.");
+    popupWidth = w;
+    popupHeight = h;
 }
 
 bool GuiManager::mapCursor(POINT& pixel) const
@@ -154,8 +239,8 @@ bool GuiManager::mapCursor(POINT& pixel) const
            ScreenToClient(hwnd, &pixel) && !capturesMouse();
 }
 
-bool GuiManager::capturesKeyboard() const { return ImGui::GetIO().WantCaptureKeyboard; }
-bool GuiManager::capturesMouse() const { return ImGui::GetIO().WantCaptureMouse; }
+bool GuiManager::capturesKeyboard() const { return !popup && ImGui::GetIO().WantCaptureKeyboard; }
+bool GuiManager::capturesMouse() const { return !popup && ImGui::GetIO().WantCaptureMouse; }
 
 bool GuiManager::getCameraReset(float& x, float& y, float& z, float& pitch, float& yaw)
 {
@@ -167,53 +252,84 @@ bool GuiManager::getCameraReset(float& x, float& y, float& z, float& pitch, floa
 }
 
 namespace {
-void DrawGauges()
+struct Station {
+    int id;
+    double x, y;
+};
+
+void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
 {
     ImGui::Text("Gauges: %d", initSetting.countOfGauges);
     ImGui::Text("Logging: %s", initSetting.doLog ? "enabled" : "disabled");
     if (initSetting.doLog) ImGui::Text("Write every %d steps", initSetting.logStep);
     ImGui::TextWrapped("Gauge output: %s", initSetting.gaugesFilename.c_str());
-    if (!ImGui::BeginTable("gauges", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) return;
-    ImGui::TableSetupColumn("Gauge");
-    ImGui::TableSetupColumn(initSetting.gaugesAreGeo ? "Longitude" : "Grid x");
-    ImGui::TableSetupColumn(initSetting.gaugesAreGeo ? "Latitude" : "Grid y");
+    const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
+    const double w = GetSetting("valley_width"), l = GetSetting("valley_length");
+    const bool geo = initSetting.gaugesAreGeo || TerrainGeo();
+    std::vector<Station> rows;
+    int hover = -1;
+    float best = 8.0f * 8.0f;
+    for (int g = 0; g < initSetting.countOfGauges; ++g) {
+        const int i = initSetting.logGauges[g].y, j = initSetting.logGauges[g].x;
+        Station row = {g, double(i), double(j)};
+        if (initSetting.gaugesAreGeo) {
+            row.x = initSetting.logGaugeLonLat[g].lon_deg;
+            row.y = initSetting.logGaugeLonLat[g].lat_deg;
+        } else if (geo) TerrainGetCellLonLat(i, j, row.x, row.y);
+        rows.push_back(row);
+        if (i < 2 || i > nx+1 || j < 2 || j > ny+1 || nx < 2 || ny < 2) continue;
+        float px, py;
+        if (!engine.projectSeaLevel((i-2)*w/(nx-1)-w/2, (j-2)*l/(ny-1), px, py)) continue;
+        map->AddCircleFilled(ImVec2(px, py), 4, IM_COL32_BLACK);
+        const float dx = cursor.x + 0.5f - px, dy = cursor.y + 0.5f - py;
+        const float d2 = dx*dx + dy*dy;
+        if (cursor.x >= 0 && cursor.y >= 0 && d2 < best) { best = d2; hover = g; }
+    }
+    if (hover >= 0) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "G%d", hover+1);
+        const ImVec2 sz = ImGui::CalcTextSize(name);
+        const ImVec2 limit = map->GetClipRectMax();
+        const ImVec2 pos(std::max(2.f, std::min(cursor.x+10.f, limit.x-sz.x-4)),
+                         std::max(2.f, std::min(cursor.y+10.f, limit.y-sz.y-4)));
+        map->AddRectFilled(ImVec2(pos.x-2,pos.y-2), ImVec2(pos.x+sz.x+2,pos.y+sz.y+2), IM_COL32_WHITE);
+        map->AddText(pos, IM_COL32_BLACK, name);
+    }
+    if (!ImGui::BeginTable("stations", 3, ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg |
+                           ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY,
+                           ImVec2(0, std::max(120.f, ImGui::GetContentRegionAvail().y)))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Gauge", ImGuiTableColumnFlags_DefaultSort);
+    ImGui::TableSetupColumn(geo ? "Longitude" : "Grid x");
+    ImGui::TableSetupColumn(geo ? "Latitude" : "Grid y");
     ImGui::TableHeadersRow();
-    ImGuiListClipper rows;
-    rows.Begin(initSetting.countOfGauges);
-    while (rows.Step()) for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
+    if (auto* specs = ImGui::TableGetSortSpecs()) {
+        if (specs->SpecsCount) {
+            const auto spec = specs->Specs[0];
+            std::stable_sort(rows.begin(), rows.end(), [spec](const Station& a, const Station& b) {
+                const double av = spec.ColumnIndex == 0 ? a.id : spec.ColumnIndex == 1 ? a.x : a.y;
+                const double bv = spec.ColumnIndex == 0 ? b.id : spec.ColumnIndex == 1 ? b.x : b.y;
+                return spec.SortDirection == ImGuiSortDirection_Descending ? av > bv : av < bv;
+            });
+        }
+        specs->SpecsDirty = false;
+    }
+    ImGuiListClipper clipper;
+    clipper.Begin(int(rows.size()));
+    if (hover >= 0) {
+        auto it = std::find_if(rows.begin(), rows.end(), [hover](const Station& row) { return row.id == hover; });
+        clipper.IncludeItemByIndex(int(it-rows.begin()));
+    }
+    while (clipper.Step()) for (int k = clipper.DisplayStart; k < clipper.DisplayEnd; ++k) {
+        const Station& row = rows[k];
         ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0); ImGui::Text("G%d", i + 1);
-        ImGui::TableSetColumnIndex(1);
-        if (initSetting.gaugesAreGeo) ImGui::Text("%.5f", initSetting.logGaugeLonLat[i].lon_deg);
-        else ImGui::Text("%d", initSetting.logGauges[i].x);
-        ImGui::TableSetColumnIndex(2);
-        if (initSetting.gaugesAreGeo) ImGui::Text("%.5f", initSetting.logGaugeLonLat[i].lat_deg);
-        else ImGui::Text("%d", initSetting.logGauges[i].y);
+        if (row.id == hover) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(222,160,30,255));
+        ImGui::TableSetColumnIndex(0); ImGui::Text("G%d", row.id+1);
+        if (row.id == hover && !ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);
+        ImGui::TableSetColumnIndex(1); ImGui::Text(geo ? "%.5f" : "%.0f", row.x);
+        ImGui::TableSetColumnIndex(2); ImGui::Text(geo ? "%.5f" : "%.0f", row.y);
     }
     ImGui::EndTable();
-}
-
-void ApplyBoundary()
-{
-    BoundarySetting* sides[] = {&initSetting.westBoundary, &initSetting.eastBoundary,
-                                &initSetting.southBoundary, &initSetting.northBoundary};
-    const char* types[] = {"Solid","Sponge","Periodic","SineWave","IrregularWaves","UniformTimeSeries"};
-    const int side = GetIntSetting("Boundary Side"), type = GetIntSetting("Boundary Type");
-    if (side < 0 || side >= 4 || type < 0 || type >= 6) return;
-    auto& b = *sides[side];
-    b.type = types[type];
-    b.width = GetIntSetting("width num");
-    b.waterLevel = GetSetting("b. sea level");
-    b.sineWaveSetting.amplitude = GetSetting("wave amplitude");
-    b.sineWaveSetting.period = GetSetting("wave period");
-    b.sineWaveSetting.theta = GetSetting("wave direction") * 0.01745329252f;
-    b.IrrWaveSpectrumSetting.useSpectrum = GetIntSetting("Spectrum Wavemaker");
-    b.IrrWaveSpectrumSetting.significant_waveheight = GetSetting("significant waveheight");
-    b.IrrWaveSpectrumSetting.peak_period = GetSetting("peak period");
-    b.IrrWaveSpectrumSetting.mean_theta = GetSetting("mean direction");
-    b.IrrWaveSpectrumSetting.depth_at_source = GetSetting("depth at source");
-    b.hasChanged = true;
-    if (type == B_SPONGE) g_reset_type = R_MESH;
 }
 
 void DrawSetting(Setting& s)
@@ -230,74 +346,77 @@ void DrawSetting(Setting& s)
         if ((changed = ImGui::Checkbox(s.name, &on))) s.value = on;
         break;
     }
-    case S_TEXTFIELD: {
+    case S_SLIDER: {
+        ImGui::TextUnformatted(s.name);
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float field = std::min(88.f, available * 0.33f);
+        ImGui::SetNextItemWidth(std::max(1.f, available-field-ImGui::GetStyle().ItemSpacing.x));
+        const ImU32 track = IM_COL32(169,219,255,255), handle = IM_COL32(46,108,164,255);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, track);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, track);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, track);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, handle);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, handle);
+        changed = ImGui::SliderScalar("##slider", ImGuiDataType_Double, &s.value, &s.min, &s.max,
+                                      "", ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat);
+        ImGui::PopStyleColor(5);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(field);
         double value = s.value;
-        if ((changed = ImGui::InputDouble(s.name, &value, 0, 0, "%.7g", ImGuiInputTextFlags_EnterReturnsTrue))) {
-            if (!std::strncmp(s.name, "mesh_size_", 10) && value < 4) changed = false;
-            if (changed) s.value = value;
+        if (ImGui::InputDouble("##value", &value, 0, 0, "%.7g") && std::isfinite(value)) {
+            s.value = std::max(s.min, std::min(value, s.max));
+            changed = true;
         }
         break;
     }
-    case S_SLIDER:
-        changed = ImGui::SliderScalar(s.name, ImGuiDataType_Double, &s.value, &s.min, &s.max, "%.4g");
-        break;
-    case S_SLIDER_INT: case S_SLIDER_MULT_4:
-        if ((changed = ImGui::SliderInt(s.name, &index, int(s.min), int(s.max))))
-            s.value = s.type == S_SLIDER_MULT_4 ? ((index+3) & ~3) : index;
-        break;
     case S_WATER_SURFACE_SHADING: choices = "Photorealistic\0Parula\0Jet\0Zebra\0Custom\0"; break;
     case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0Scalar\0"; break;
     case S_TERRAIN_TEXTURE: choices = "Sand\0Grass\0Concrete\0Tiles 1\0Tiles 2\0Tiles 3\0Colormap\0Contours\0Custom\0"; break;
     case S_SKYBOX_TEXTURE: choices = "Thick clouds\0Clouds\0Ocean\0Sunset\0Desert\0Dark\0Light\0"; break;
-    case S_LEFT_MOUSE_DROPDOWN: choices = "Add water\0Remove water\0Stir water\0Raise terrain\0Lower terrain\0Add scalar\0"; break;
-    case S_BOUNDARY_DROPDOWN: choices = "West\0East\0South\0North\0"; break;
-    case S_BOUNDARY_OPTIONS_DROPDOWN: choices = "Solid\0Sponge\0Periodic\0Sine wave\0Irregular waves\0Uniform time series\0"; break;
     default: ImGui::TextUnformatted(s.name); break;
     }
     if (choices && ImGui::Combo(s.name, &index, choices)) { s.value = index; changed = true; }
-    if (changed) {
-        g_reset_type = std::max(g_reset_type, s.reset_type);
-        if (!std::strncmp(s.name, "mesh_size_", 10)) initSetting.rereadBathy = true;
-    }
+    if (changed) g_reset_type = std::max(g_reset_type, s.reset_type);
     ImGui::PopID();
 }
 
-void DrawControls()
+void DrawVisualization()
 {
-    bool open = false;
+    bool graphics = false;
     for (Setting* s = g_settings; s->name; ++s) {
         if (s->type == S_NEW_TAB) {
-            if (!*s->name) break;
-            open = ImGui::CollapsingHeader(!std::strcmp(s->name,"Dash") ? "Map interaction" : s->name);
-            if (open && !std::strcmp(s->name, "Boundary") && ImGui::Button("Apply boundary")) ApplyBoundary();
-            if (open && !std::strcmp(s->name, "Init.Cond.") && ImGui::Button("Add solitary wave")) {
-                initSetting.solitons[initSetting.MAX_NUM_SOLITARY-1].setSoliton(GetSetting("wave height"),
-                    GetSetting("wave direction "), GetSetting("x_0"), GetSetting("y_0"),
-                    GetSetting("valley_width")+GetSetting("valley_length"));
-                initSetting.is_there_new_solitary_wave = true;
-            }
-        } else if (open) DrawSetting(*s);
+            if (graphics) break;
+            graphics = std::strcmp(s->name, "graphics") == 0;
+        } else if (graphics) DrawSetting(*s);
     }
 }
 }
 
-void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime, POINT cursorPixel, float bed)
+void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed)
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     const ImGuiIO& io = ImGui::GetIO();
     SetSetting("fps", io.Framerate);
-    const float panelWidth = std::min(float(width), io.DisplaySize.x);
-    ImGui::SetNextWindowPos(ImVec2(shown ? io.DisplaySize.x - panelWidth : 8, shown ? 0 : 8));
-    ImGui::SetNextWindowSize(shown ? ImVec2(panelWidth, io.DisplaySize.y) : ImVec2(0,0));
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove;
-    if (shown) flags &= ~ImGuiWindowFlags_NoScrollbar;
-    ImGui::Begin("Tsunami simulation", nullptr, flags);
-    if (!shown) {
-        if (ImGui::Button("Show controls")) shown = true;
-    } else {
-        ImGui::TextWrapped("%s", initSetting.project_name.c_str());
+    RECT client = {};
+    GetClientRect(hwnd, &client);
+    const float panelWidth = popup ? io.DisplaySize.x : std::min(float(width), io.DisplaySize.x);
+    const float mapWidth = std::max(0.f, float(client.right) - (popup ? 0.f : panelWidth));
+    ImDrawList* map = ImGui::GetBackgroundDrawList();
+    map->PushClipRect(ImVec2(0,0), ImVec2(mapWidth, float(client.bottom)), false);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x-panelWidth, 0));
+    ImGui::SetNextWindowSize(ImVec2(panelWidth, io.DisplaySize.y));
+    ImGui::Begin("Tsunami simulation", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+    if (titleFont) ImGui::PushFont(titleFont);
+    else ImGui::SetWindowFontScale(2.0f);
+    ImGui::TextWrapped("%s", initSetting.project_name.c_str());
+    if (titleFont) ImGui::PopFont();
+    else ImGui::SetWindowFontScale(1.0f);
+    if (ImGui::CollapsingHeader("Source and domain", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::TextWrapped("Case: %s", initSetting.initCMLName.c_str());
+        ImGui::TextWrapped("Bathymetry: %s", initSetting.bathymetryFileName.c_str());
         ImGui::Text("Governing Eq: %s %s", initSetting.isCartesianGrid ? "Cartesian" : "Spherical",
                     initSetting.isBoussinesq ? "Boussinesq" : "NLSW");
         const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
@@ -312,14 +431,24 @@ void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime, POIN
             unit = "deg";
         }
         ImGui::TextWrapped(u8"Resolution %d X %d | \u0394x %.6g %s | \u0394y %.6g %s", nx, ny, dx, unit, dy, unit);
-        ImGui::SeparatorText("Source and domain");
-        ImGui::TextWrapped("Case: %s", initSetting.initCMLName.c_str());
-        ImGui::TextWrapped("Bathymetry: %s", initSetting.bathymetryFileName.c_str());
         ImGui::Text("Okada source: %s  |  Faults: %d", initSetting.okada_enabled ? "on" : "off", int(initSetting.okada_faults.size()));
         if (initSetting.gaussianHump.enabled)
             ImGui::Text("Gaussian source: %.3g m high, %.3g km diameter",
                 initSetting.gaussianHump.height_m, initSetting.gaussianHump.diameter_m / 1000.0f);
-        ImGui::SeparatorText("Simulation Info");
+    }
+    if (ImGui::CollapsingHeader("Cursor", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (GetSetting("depth") >= 0) {
+            const float x = GetSetting("x"), y = GetSetting("y");
+            double lon, lat;
+            if (TerrainWorldLonLat(x, y, lon, lat))
+                ImGui::Text(u8"\u03c8 %.5f deg | \u03c6 %.5f deg", lon, lat);
+            else ImGui::Text("x %.2f m | y %.2f m", x, y);
+            ImGui::Text(u8"\u03b7 %.4f m | h %.4f m | B %.4f m",
+                        GetSetting("z"), GetSetting("depth"), bed);
+            ImGui::Text("u %.4f m/s | v %.4f m/s", GetSetting("u"), GetSetting("v"));
+        } else ImGui::TextDisabled("Move the cursor over the simulation domain.");
+    }
+    if (ImGui::CollapsingHeader("Simulation Info", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (initSetting.simulationTime >= 0)
             ImGui::Text("Simulation time: %.1f s / %.1f s", simulationTime, initSetting.simulationTime);
         else ImGui::Text("Simulation time: %.1f s / unlimited", simulationTime);
@@ -331,46 +460,56 @@ void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime, POIN
         else ImGui::TextUnformatted("-- real time");
         if (initSetting.simulationTime > 0)
             ImGui::ProgressBar(simulationTime / initSetting.simulationTime, ImVec2(-1,0));
-        if (ImGui::Button(paused ? "Resume" : "Pause")) switchPause();
-        ImGui::SameLine();
-        if (ImGui::Button("Reset run")) { initSetting.rereadBathy = true; g_reset_type = R_MESH; }
-        ImGui::SameLine();
-        if (ImGui::Button("Hide controls")) shown = false;
-        ImGui::SameLine();
-        if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
-        if (ImGui::BeginTabBar("simulation")) {
-            if (ImGui::BeginTabItem("Cursor")) {
-                if (GetSetting("depth") >= 0) {
-                    const float x = GetSetting("x"), y = GetSetting("y");
-                    double lon, lat;
-                    if (TerrainWorldLonLat(x, y, lon, lat))
-                        ImGui::Text(u8"\u03c8 %.5f deg | \u03c6 %.5f deg", lon, lat);
-                    else ImGui::Text("x %.2f m | y %.2f m", x, y);
-                    ImGui::Text(u8"\u03b7 %.4f m | h %.4f m | B %.4f m",
-                                GetSetting("z"), GetSetting("depth"), bed);
-                    ImGui::Text("u %.4f m/s | v %.4f m/s", GetSetting("u"), GetSetting("v"));
-                } else ImGui::TextDisabled("Move the cursor over the simulation domain.");
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Gauges")) { DrawGauges(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Controls")) { DrawControls(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Output")) {
-                ImGui::TextWrapped("Log path: %s", initSetting.logPath.c_str());
-                if (ImGui::Button("Save bathymetry")) initSetting.saveBathymetry = true;
-                if (ImGui::Button("Save inundation")) initSetting.saveInundation = true;
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
+    }
+    if (ImGui::Button(paused ? "Resume" : "Pause")) switchPause();
+    ImGui::SameLine();
+    if (ImGui::Button("Reset run")) { initSetting.rereadBathy = true; g_reset_type = R_MESH; }
+    ImGui::SameLine();
+    if (ImGui::Button(popup ? "Attach control" : "Popup control")) switchHost = true;
+    ImGui::SameLine();
+    if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
+    if (ImGui::BeginTabBar("simulation")) {
+        if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Visualization")) { DrawVisualization(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Output")) {
+            ImGui::TextWrapped("Log path: %s", initSetting.logPath.c_str());
+            if (ImGui::Button("Save bathymetry")) initSetting.saveBathymetry = true;
+            if (ImGui::Button("Save inundation")) initSetting.saveInundation = true;
+            ImGui::EndTabItem();
         }
+        ImGui::EndTabBar();
     }
     ImGui::End();
-    if (GetSetting("depth") >= 0 && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
-        // This pixel's ray hit the model domain at eta = 0.
-        const ImVec2 center(cursorPixel.x + 0.5f, cursorPixel.y + 0.5f);
-        ImGui::GetBackgroundDrawList()->AddCircle(center, 6.0f, IM_COL32(0,0,0,255), 24, 2.0f);
-    }
+    if (GetSetting("depth") >= 0 && cursorPixel.x >= 0)
+        map->AddCircle(ImVec2(cursorPixel.x+0.5f, cursorPixel.y+0.5f), 6, IM_COL32_BLACK, 24, 2);
+    map->PopClipRect();
     ImGui::Render();
+    ImDrawData* frame = ImGui::GetDrawData();
     context->OMSetRenderTargets(1, &target, nullptr);
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    if (!popup) {
+        ImGui_ImplDX11_RenderDrawData(frame);
+    } else {
+        // The map overlay belongs to the simulation back buffer even when the panel
+        // and its ImGui tooltips are rendered into an independent desktop window.
+        ImDrawData overlay, panel;
+        overlay.Valid = panel.Valid = true;
+        overlay.DisplaySize = ImVec2(float(client.right), float(client.bottom));
+        panel.DisplaySize = frame->DisplaySize;
+        overlay.FramebufferScale = panel.FramebufferScale = frame->FramebufferScale;
+        for (ImDrawList* list : frame->CmdLists) {
+            if (list == map) overlay.AddDrawList(list);
+            else panel.AddDrawList(list);
+        }
+        if (overlay.CmdListsCount) ImGui_ImplDX11_RenderDrawData(&overlay);
+        resizePopup();
+        if (popupTarget && !IsIconic(popup)) {
+            const float white[] = {1,1,1,1};
+            context->ClearRenderTargetView(popupTarget.Get(), white);
+            context->OMSetRenderTargets(1, popupTarget.GetAddressOf(), nullptr);
+            ImGui_ImplDX11_RenderDrawData(&panel);
+            if (FAILED(popupChain->Present(0,0))) throw std::runtime_error("Cannot present control window.");
+        }
+    }
     context->OMSetRenderTargets(0, nullptr, nullptr);
+    if (switchHost) changePanelHost();
 }

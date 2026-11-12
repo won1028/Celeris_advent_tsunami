@@ -138,10 +138,13 @@ public:
     void onLoseFocus() { fwd = bwd = left = right = up = down = shift = false; left_mouse_down = right_mouse_down = false; }
     
     void onClose() { g_quit = true; }
-    void onResize(int w, int h) {
-        const int gw = gui_manager.isGuiShown() ? GUI_WIDTH : 0;
+    void updateViewportSize(int w, int h) {
+        const int gw = gui_manager.isPanelAttached() ? GUI_WIDTH : 0;
         g_width = std::max(0, w - gw);
         g_height = h;
+    }
+    void onResize(int w, int h) {
+        updateViewportSize(w, h);
         g_resize = true;
     }
 
@@ -401,22 +404,13 @@ int real_main()
 	update_geo_gauges_to_grid_indices(); // jewon log
 	
     unsigned int last_draw = timer->getMsec();
-    bool is_gui_shown = true;
+    bool panelAttached = gui_manager.isPanelAttached();
     
     g_resize = true; // make sure it "resizes" first time
 	
 	unsigned int reference_time = timer->getMsec();
     while (!g_quit) {
 
-        // slight hack to make sure window resizes when gui is shown/hidden
-        bool new_is_gui_shown = gui_manager.isGuiShown();
-        if (new_is_gui_shown != is_gui_shown) {
-            int win_w, win_h;
-            window->getSize(win_w, win_h);
-            listener->onResize(win_w, win_h);
-            is_gui_shown = new_is_gui_shown;
-        }
-        
         if (g_resize) {
             g_resize = false;
         }
@@ -449,7 +443,7 @@ int real_main()
         unsigned int timer_at_zero_timesteps = timer->getMsec();
 		
         
-        while (!g_resize && g_reset_type == R_NONE && !g_quit && gui_manager.isGuiShown() == is_gui_shown) {
+        while (!g_resize && g_reset_type == R_NONE && !g_quit) {
 
             const unsigned int frame_time = 1;  // in msec. acts as fps limiter.
 
@@ -483,6 +477,12 @@ int real_main()
 
                 last_draw = time_now;
 
+                if (panelAttached != gui_manager.isPanelAttached()) {
+                    panelAttached = gui_manager.isPanelAttached();
+                    int w, h;
+                    window->getSize(w, h);
+                    listener->updateViewportSize(w, h);
+                }
                 // do update
                 listener->update(float(time_since_last) / 1000.0f);
 				if (!gui_manager.isPause()){
@@ -511,7 +511,7 @@ int real_main()
                 // draw the landscape & water
                 engine->render(window->getRenderTargetView());
 
-                gui_manager.draw(window->getRenderTargetView(), engine->getTotalTime(), listener->cursorPixel, listener->cursorBed);
+                gui_manager.draw(window->getRenderTargetView(), *engine, engine->getTotalTime(), listener->cursorPixel, listener->cursorBed);
                 if (FAILED(window->getSwapChain()->Present(0, 0)))
                     throw std::runtime_error("Could not present the simulation frame.");
 

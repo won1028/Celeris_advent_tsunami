@@ -67,9 +67,11 @@ The source consists of three projects:
 functions (graphics, sounds and so on).
 
 2) Dear ImGui -- The Win32 and DirectX 11 backends render the tsunami
-control panel. Case shows the source and cursor readings. Gauges lists the
-configured logging stations. Controls edits model and display settings.
-Output requests bathymetry and inundation exports. Press P to pause/resume.
+control panel. Popup control opens it in a separate desktop window.
+Attach control or the popup close button returns it to the simulation window.
+Gauges shows the stations on the map at sea level. Hover a dot to identify
+its row, or click a column heading to sort. Visualization edits graphics
+settings. Output requests bathymetry and inundation exports. Press P to pause/resume.
 The historical Guichan sources are excluded from this build.
 
 3) Celeris-- This is the main project. Briefly, the main files are as follows:

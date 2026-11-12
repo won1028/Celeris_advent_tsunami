@@ -1092,6 +1092,22 @@ void ShallowWaterEngine::newTerrainSettings()
     fillTerrainTexture();
 }
 
+// Project a point on eta=0 with the same view and perspective as tex_to_clip.
+bool ShallowWaterEngine::projectSeaLevel(double x, double y, float& px, float& py) const
+{
+    const double dx = x - camera_x, dy = y - camera_y;
+    const double right = cos(yaw) * dx - sin(yaw) * dy;
+    const double horizontal = sin(yaw) * dx + cos(yaw) * dy;
+    const double forward = cos(pitch) * horizontal - sin(pitch) * camera_z;
+    if (!(forward > near_plane_dist && forward < far_plane_dist)) return false;
+    const double up = -sin(pitch) * horizontal - cos(pitch) * camera_z;
+    const double cx = right * xpersp / forward, cy = up * ypersp / forward;
+    if (!(std::abs(cx) <= 1 && std::abs(cy) <= 1) || vp_width <= 0 || vp_height <= 0) return false;
+    px = float((1 + cx) * 0.5 * vp_width);
+    py = float((1 - cy) * 0.5 * vp_height);
+    return true;
+}
+
 void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float pitch_, int vw, int vh, bool fixedView)
 {
     pitch = pitch_;

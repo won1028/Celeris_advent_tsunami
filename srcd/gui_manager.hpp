@@ -36,6 +36,10 @@
 
 #pragma once
 #include <d3d11.h>
+#include <wrl/client.h>
+
+class ShallowWaterEngine;
+struct ImFont;
 
 class GuiManager {
 public:
@@ -43,9 +47,9 @@ public:
     ~GuiManager();
     GuiManager(const GuiManager&) = delete;
     GuiManager& operator=(const GuiManager&) = delete;
-    void draw(ID3D11RenderTargetView* target, float simulationTime, POINT cursorPixel, float bed);
+    void draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed);
     bool isPause() const { return paused; }
-    bool isGuiShown() const { return shown; }
+    bool isPanelAttached() const { return popup == nullptr; }
     bool isFixedView() const { return fixedView; }
     bool capturesKeyboard() const;
     bool capturesMouse() const;
@@ -56,8 +60,17 @@ private:
     ID3D11DeviceContext* context;
     HWND hwnd;
     int width;
+    ImFont* titleFont = nullptr;
     bool paused = false;
-    bool shown = true;
+    void changePanelHost();
+    void resizePopup();
+    HWND popup = nullptr;
+    bool switchHost = false;
+    ID3D11Device* device;
+    IDXGISwapChain* mainChain;
+    Microsoft::WRL::ComPtr<IDXGISwapChain> popupChain;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> popupTarget;
+    UINT popupWidth = 0, popupHeight = 0;
     bool fixedView = false;
     bool resetCamera = true;
 };

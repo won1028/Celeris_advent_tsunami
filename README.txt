@@ -22,10 +22,15 @@ build tools and a Windows SDK. An existing Visual Studio installation with
 these components also works. The Visual Studio IDE and VS Code are optional.
 
 Install the DirectX SDK (June 2010) and set DXSDK_DIR to its installation
-directory. For Boost, set BOOST_ROOT to the directory containing
-boost/version.hpp. The script also checks C:\Boost\boost_1_88_0 and C:\Boost
-automatically. To build by double-clicking, make sure File Explorer can see
-these environment variables (for example, set them as user variables).
+directory. For double-click builds, set DXSDK_DIR as a user environment
+variable so File Explorer can see it.
+
+The repository includes the Boost 1.88.0 headers used by Celeris and
+Coercri in library/boost, with their Boost Software License. These cover
+smart pointers, noncopyable and Boost.Math lgamma, together with their
+header dependencies. Boost.Math uses its header-only standalone mode.
+A source ZIP or clone includes these files; no separate Boost installation,
+BOOST_ROOT setting or Boost binary libraries are required.
 
 In File Explorer, open the build folder and double-click build.cmd.
 To keep build messages visible, run the same script in PowerShell from

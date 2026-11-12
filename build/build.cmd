@@ -9,16 +9,6 @@ exit /b %result%
 :build
 if not exist "%DXSDK_DIR%\Include\xnamath.h" goto sdk_missing
 if not exist "%DXSDK_DIR%\Lib\x64\d3dx11.lib" goto sdk_missing
-if not defined BOOST_ROOT (
-    if exist "C:\Boost\boost_1_88_0\boost\version.hpp" set "BOOST_ROOT=C:\Boost\boost_1_88_0"
-)
-if not defined BOOST_ROOT (
-    if exist "C:\Boost\boost\version.hpp" set "BOOST_ROOT=C:\Boost"
-)
-if not exist "%BOOST_ROOT%\boost\version.hpp" (
-    echo Set BOOST_ROOT to the directory containing boost\version.hpp.
-    exit /b 1
-)
 set "locator=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%locator%" goto tools_missing
 set "vsroot="

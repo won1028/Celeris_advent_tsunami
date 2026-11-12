@@ -297,7 +297,7 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 
     // calculate water depth, this is used in the pixel shader
 	float h = (w.r - B);
-    output.water_depth = zScale * h; // water depth is used for refraction in pixel shader. therefore we scale it.
+    output.water_depth = h; // Physical metres for shoreline masking in the pixel shader.
 	output.eta =  w.r - seaLevel;
 	if (h > h_min) {
 		output.u = w.g / h;
@@ -336,7 +336,8 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 
     // compute position in clip space
     const float dmin = sqrt_sqrt_epsilon;
-    const float vert_bias = (output.water_depth < dmin ? 2*(output.water_depth - dmin) : 0);
+    const float scaled_depth = zScale * h;
+    const float vert_bias = (scaled_depth < dmin ? 2*(scaled_depth - dmin) : 0);
     const float4 pos_in = float4( input.pos.x, input.pos.y, zScale * w.r + vert_bias, 1 );
     output.pos = mul( tex_to_clip, pos_in );
 	
@@ -351,6 +352,8 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 
 float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 {
+    if (input.water_depth <= 0.0f) discard;
+
     float3 surface = deep_col;
     if (water_shading != 0) {
 		float colormap_u = 0; //  this u is the u from texture coordinate not velocity (u,v).

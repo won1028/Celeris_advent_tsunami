@@ -1,0 +1,33 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{9BF6A9DA-B3A4-537D-8187-C519AA855A06}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="CelerisBuild.props" />
+  <ItemGroup>
+    <ClCompile Include="..\srcd\gui_manager.cpp" />
+    <ClCompile Include="..\srcd\settings.cpp" />
+    <ClCompile Include="..\srcd\main.cpp" />
+    <ClCompile Include="..\srcd\okada.cpp" />
+    <ClCompile Include="..\srcd\terrain_heightfield.cpp" />
+    <ClCompile Include="..\srcd\engine.cpp" />
+    <ClCompile Include="..\library\tinyxml_2_6_2\tinyxml\tinystr.cpp" />
+    <ClCompile Include="..\library\tinyxml_2_6_2\tinyxml\tinyxml.cpp" />
+    <ClCompile Include="..\library\tinyxml_2_6_2\tinyxml\tinyxmlerror.cpp" />
+    <ClCompile Include="..\library\tinyxml_2_6_2\tinyxml\tinyxmlparser.cpp" />
+    <ProjectReference Include="guichan.vcxproj"><Project>{58B26BB2-5CC1-564C-BF4D-FA6D9841148C}</Project></ProjectReference>
+    <ProjectReference Include="coercri.vcxproj"><Project>{5259BFD1-64C4-5DC8-AC72-57B87159322D}</Project></ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

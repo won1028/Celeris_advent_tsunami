@@ -17,10 +17,17 @@ Contacts for Stephen Thompson:
 Compiling
 =========
 
-A Visual Studio 2008 solution file is provided ("Celeris.sln" in
-the "msvc" directory). Compiling should be straightforward, although
-you will need to have the latest DirectX SDK correctly installed on
-your machine.
+From the repository root in a Windows PowerShell or VS Code terminal:
+
+    .\build.cmd
+    .\Celeris.exe
+
+The script builds Release x64 with MSBuild, the v143 C++ toolset and a
+Windows SDK. DXSDK_DIR must point to the legacy DirectX SDK (June 2010).
+For Boost, set BOOST_ROOT to the directory containing boost/version.hpp.
+The script also checks C:\Boost\boost_1_88_0 and C:\Boost automatically.
+Keep shaders/ and graphics/ next to the executable. The library/ sources
+are compiled as part of the build. Intermediate output is under build/.
 
 
 Roadmap

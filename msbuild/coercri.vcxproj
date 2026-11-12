@@ -1,0 +1,40 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{5259BFD1-64C4-5DC8-AC72-57B87159322D}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="CelerisBuild.props" />
+  <ItemGroup>
+    <ClCompile Include="..\library\coercri\dx11\core\dx_error.cpp" />
+    <ClCompile Include="..\library\coercri\dx11\gfx\dx11_gfx_context.cpp" />
+    <ClCompile Include="..\library\coercri\dx11\gfx\dx11_gfx_driver.cpp" />
+    <ClCompile Include="..\library\coercri\dx11\gfx\dx11_graphic.cpp" />
+    <ClCompile Include="..\library\coercri\dx11\gfx\dx11_window.cpp" />
+    <ClCompile Include="..\library\coercri\dx11\gfx\primitive_batch.cpp" />
+    <ClCompile Include="..\library\coercri\gcn\cg_font.cpp" />
+    <ClCompile Include="..\library\coercri\gcn\cg_graphics.cpp" />
+    <ClCompile Include="..\library\coercri\gcn\cg_image.cpp" />
+    <ClCompile Include="..\library\coercri\gcn\cg_input.cpp" />
+    <ClCompile Include="..\library\coercri\gcn\cg_listener.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\bitmap_font.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\gfx_context.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\key_name.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\load_bmp.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\load_system_ttf.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\region.cpp" />
+    <ClCompile Include="..\library\coercri\gfx\window.cpp" />
+    <ClCompile Include="..\library\coercri\timer\generic_timer.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

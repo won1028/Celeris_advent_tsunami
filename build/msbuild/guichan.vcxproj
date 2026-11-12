@@ -1,0 +1,62 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{58B26BB2-5CC1-564C-BF4D-FA6D9841148C}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="CelerisBuild.props" />
+  <ItemGroup>
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\actionevent.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\basiccontainer.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\cliprectangle.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\color.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\contrib\widgets\adjustingcontainer.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\defaultfont.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\event.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\exception.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\focushandler.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\font.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\genericinput.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\graphics.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\gui.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\guichan.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\image.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\imagefont.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\inputevent.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\key.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\keyevent.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\keyinput.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\mouseevent.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\mouseinput.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\rectangle.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\selectionevent.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widget.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\button.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\checkbox.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\container.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\dropdown.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\icon.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\imagebutton.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\label.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\listbox.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\radiobutton.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\scrollarea.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\slider.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\tab.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\tabbedarea.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\textbox.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\textfield.cpp" />
+    <ClCompile Include="..\..\library\guichan_0.8.2\src\widgets\window.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

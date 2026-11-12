@@ -41,6 +41,8 @@
 #include <algorithm>
 #include <vector>
 #include <cstdio>
+#include <ctime>
+#include <limits>
 #include "terrain_heightfield.hpp"
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -127,13 +129,18 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
     if (pathLength && pathLength < MAX_PATH) {
         const std::string font = std::string(windowsDir) + "/Fonts/segoeui.ttf";
         if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES &&
-            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 24.0f, nullptr, glyphs))
-            titleFont = ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 48.0f, nullptr, glyphs);
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 20.0f, nullptr, glyphs))
+            titleFont = ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 44.0f, nullptr, glyphs);
     }
     if (ImGui::GetIO().Fonts->Fonts.empty()) {
         ImFontConfig fallback;
-        fallback.SizePixels = 19.5f; // 1.5 times the built-in 13 px font
+        fallback.SizePixels = 20.0f;
         ImGui::GetIO().Fonts->AddFontDefault(&fallback);
+    }
+    if (!titleFont) {
+        ImFontConfig fallback;
+        fallback.SizePixels = 44.0f;
+        titleFont = ImGui::GetIO().Fonts->AddFontDefault(&fallback);
     }
     ImGui::StyleColorsLight();
     ImGuiStyle& style = ImGui::GetStyle();
@@ -257,6 +264,19 @@ bool GuiManager::getCameraReset(float& x, float& y, float& z, float& pitch, floa
 }
 
 namespace {
+bool FormatFinishTime(char (&text)[32], std::time_t now, double current, double end, double speed)
+{
+    if (now < 0 || !std::isfinite(current) || !std::isfinite(end) || end < 0 ||
+        !std::isfinite(speed) || speed <= 0) return false;
+    const double secondsLeft = std::ceil(std::max(0.0, end - current) / speed);
+    const double finish = double(now) + secondsLeft;
+    if (finish >= double(std::numeric_limits<std::time_t>::max())) return false;
+    const std::time_t timestamp = static_cast<std::time_t>(finish);
+    std::tm local = {};
+    return localtime_s(&local, &timestamp) == 0 &&
+           std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", &local) != 0;
+}
+
 struct Station {
     int id;
     double x, y;
@@ -434,11 +454,9 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
     ImGui::SetNextWindowSize(ImVec2(panelWidth, io.DisplaySize.y));
     ImGui::Begin("Tsunami simulation", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
-    if (titleFont) ImGui::PushFont(titleFont);
-    else ImGui::SetWindowFontScale(2.0f);
+    ImGui::PushFont(titleFont);
     ImGui::TextWrapped("%s", initSetting.project_name.c_str());
-    if (titleFont) ImGui::PopFont();
-    else ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
     if (ImGui::CollapsingHeader("Source and domain", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::TextWrapped("Case: %s", initSetting.initCMLName.c_str());
         ImGui::TextWrapped("Bathymetry: %s", initSetting.bathymetryFileName.c_str());
@@ -460,6 +478,27 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
         if (initSetting.gaussianHump.enabled)
             ImGui::Text("Gaussian source: %.3g m high, %.3g km diameter",
                 initSetting.gaussianHump.height_m, initSetting.gaussianHump.diameter_m / 1000.0f);
+    }
+    if (ImGui::CollapsingHeader("Simulation Info", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (initSetting.simulationTime >= 0)
+            ImGui::Text("Simulation time: %.1f s / %.1f s", simulationTime, initSetting.simulationTime);
+        else ImGui::Text("Simulation time: %.1f s / unlimited", simulationTime);
+        const float ratio = GetSetting("time_ratio");
+        ImGui::Text(u8"\u0394t %.4g s | CFL %.3f |", GetSetting("timestep"), GetSetting("cfl_number"));
+        ImGui::SameLine();
+        if (paused) ImGui::TextUnformatted("Paused");
+        else if (std::isfinite(ratio) && ratio > 0) ImGui::Text(u8"%.1f\u00d7 real time", ratio);
+        else ImGui::TextUnformatted("-- real time");
+        char finish[32];
+        const bool estimated = !paused && FormatFinishTime(finish, std::time(nullptr), simulationTime,
+                                                           initSetting.simulationTime, ratio);
+        ImGui::TextWrapped("Estimated finish (local): %s", estimated ? finish : "-");
+        if (initSetting.simulationTime > 0) {
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(169,219,255,255));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(222,160,30,255));
+            ImGui::ProgressBar(simulationTime / initSetting.simulationTime, ImVec2(-1,0));
+            ImGui::PopStyleColor(2);
+        }
     }
     if (ImGui::CollapsingHeader("Cursor", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::TextWrapped("Move the cursor over the simulation domain.");
@@ -490,23 +529,6 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
             row("X velocity (u)", hit, GetSetting("u"), "%.4f m/s");
             row("Y velocity (v)", hit, GetSetting("v"), "%.4f m/s");
             ImGui::EndTable();
-        }
-    }
-    if (ImGui::CollapsingHeader("Simulation Info", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (initSetting.simulationTime >= 0)
-            ImGui::Text("Simulation time: %.1f s / %.1f s", simulationTime, initSetting.simulationTime);
-        else ImGui::Text("Simulation time: %.1f s / unlimited", simulationTime);
-        const float ratio = GetSetting("time_ratio");
-        ImGui::Text(u8"\u0394t %.4g s | CFL %.3f |", GetSetting("timestep"), GetSetting("cfl_number"));
-        ImGui::SameLine();
-        if (paused) ImGui::TextUnformatted("Paused");
-        else if (std::isfinite(ratio) && ratio > 0) ImGui::Text(u8"%.1f\u00d7 real time", ratio);
-        else ImGui::TextUnformatted("-- real time");
-        if (initSetting.simulationTime > 0) {
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(169,219,255,255));
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(222,160,30,255));
-            ImGui::ProgressBar(simulationTime / initSetting.simulationTime, ImVec2(-1,0));
-            ImGui::PopStyleColor(2);
         }
     }
     auto fitNextButton = [](const char* label) {

@@ -431,7 +431,8 @@ struct InitSetting {
 	
 	//Log
     bool tomlCase = false, fullDomainLog = false, saveMaxWave = true;
-    int fullDomainStep = 100;
+    int fullDomainStep = 100, rangeLogStep = 100;
+    std::string sharedTimePrefix;
     std::string gaugeOutput, fullDomainOutput, maxWavePrefix;
     std::vector<std::string> gaugeNames;
 	bool doLog;

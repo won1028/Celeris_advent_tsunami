@@ -56,12 +56,15 @@ Application graphics defaults still come from graphics/graphics.init.
 
 TOML cases use the vendored C++14 cpptoml v0.1.1 reader (MIT license in
 library/cpptoml/LICENSE). No separate installation is needed. Use UTF-8.
-Relative paths, including outputs, start at the TOML file's directory.
+Relative inputs start at the TOML file's directory. Relative outputs use
+output.directory, which defaults to the TOML file's directory.
 Create parent directories before running and use separate names for inputs
 and outputs. Existing time series are appended; use a fresh output location
 for an independent run.
 
-* domain: bathymetry_file, nx, ny, width_m and length_m are required.
+* domain: set bathymetry_file, nx, ny, width_m and length_m for a specific
+  physical domain. Omitted dimensions use the application defaults; omitting
+  bathymetry_file uses the existing no-bathymetry initialization.
   nx and ny are physical mesh dimensions, excluding ghost cells. Width
   and length are the dimensions in the model plane in metres. The CBF
   retains its existing format. Geographic stations require a CBF geo header.
@@ -92,8 +95,64 @@ for an independent run.
   export. output_prefix selects both <prefix>.bin and <prefix>.txt.
 * graphics and camera: see the example for colormap and grid settings.
   For a manual camera set camera.auto = false and specify x, y, z, pitch,
-  yaw (angles in radians) and fov_deg. Use CML for legacy features without
-  a TOML key, including hot starts, solitary-wave lists and custom log ranges.
+  yaw (angles in radians) and fov_deg.
+  
+Additional CML-to-TOML settings
+-------------------------------
+
+* hotStartFilePath -> domain.hot_start_file (same input file format).
+* WaveMakerFilePath and WaveMaker -> wavemaker.file, x_axis, y_axis,
+  start, end, delta_width in the [wavemaker] table.
+* tideSurgeSLR -> [tide_surge_slr] auto, min_m, max_m, set_m.
+* model.parameters.exponentialMovingAverageAlpha ->
+  model.exponential_moving_average_alpha.
+* Repeat [[solitary_waves]] for each solitaryWave. Specify height_m,
+  direction_deg, x_m, y_m and optional length_m (CML default 1e30).
+* Instead of a fault CSV, repeat [[deform.faults]] using the same nine
+  keys as the CSV header. Keep deform.enabled = true to activate Okada.
+* gauges.coordinates = "grid" reads CSV columns "Gauge Name", "i", "j".
+  i is the x/column and j the y/row; both include two leading ghost cells.
+  A legacy grid gauge tuple (j,i) thus becomes CSV columns i,j in reverse
+  order. Alternatively omit locations_file and repeat [[gauges.stations]]
+  with name and either i,j or lon,lat. Geographic TOML stations must
+  lie within the CBF extent. Omitting name gives G1, G2, etc.
+* logData doLog -> output.enabled (default true), the master switch for
+  gauges, ranges, full-domain dumps and their time axes.
+* logPath -> output.directory. timeAxis filename -> output.time_axis_prefix
+  (omit .txt). The optional shared model/elapsed time axes are written at
+  output.range_log_step, defaulting to gauges.log_step. Keep the same
+  step for full_domain, gauges and ranges to reproduce one CML cadence.
+* For each CML range, add [[output.ranges]] with output_file, x_min,
+  y_min, x_max and y_max. Coordinates are inclusive texture indices
+  (0 through nx+3 or ny+3). Each rectangle has its own .time.txt and
+  .time-elapsed.txt alongside its data. Omit the array to disable ranges.
+* In [graphics], dissipationIntensity maps to show_dissipation,
+  dissipation_threshold, whitewater_decay. drylandDepthOfInundation maps
+  to inundation_auto, show_inundation, inundation_depth_m, inundation_max_m.
+  Legacy optics keys are ambient, sun_altitude_deg, sun_azimuth_deg,
+  fresnel_coefficient, refractive_index, attenuation_1 and attenuation_2.
+  The unlit renderer accepts these settings for compatibility.
+
+Example additions to a control.toml (illustrative values):
+
+    [[solitary_waves]]
+    height_m = 0.1
+    direction_deg = 90
+    x_m = 0
+    y_m = 1000
+
+    [output]
+    directory = "."
+    range_log_step = 10
+    time_axis_prefix = "time_axis"
+
+    [[output.ranges]]
+    output_file = "section.txt"
+    x_min = 2
+    x_max = 20
+    y_min = 8
+    y_max = 8
+
 
 Running a prebuilt executable
 =============================

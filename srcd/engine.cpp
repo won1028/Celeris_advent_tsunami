@@ -666,7 +666,7 @@ namespace {
 		ID3D11Buffer *t_cst_buf = cbuffer;
 	    context->PSSetConstantBuffers(1, 1, &t_cst_buf);
 	}
-	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, bool gaugesDue, bool domainDue)
+	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, bool gaugesDue, bool domainDue, bool rangesDue, bool sharedAxisDue)
 	{ // Can get nx and ny using GetTextureSize(...)
         auto writeTimes = [total_time](const std::string& prefix) {
             std::ofstream model(prefix + ".txt", std::ios::app);
@@ -676,12 +676,18 @@ namespace {
         };
         const bool toml = initSetting.tomlCase;
         if (toml) {
+            if (sharedAxisDue) writeTimes(initSetting.sharedTimePrefix);
+            if (rangesDue) for (int i=0; i<initSetting.countOfRanges; ++i)
+                writeTimes(initSetting.logRange[i].name + ".time");
             if (gaugesDue) writeTimes(initSetting.gaugeOutput + ".time");
             if (domainDue) writeTimes(initSetting.fullDomainOutput + ".time");
         } else writeTimes(initSetting.logPath + "/" + initSetting.timeAxisFilename);
         Range fullDomain(initSetting.fullDomainOutput, Point(0,0), Point(nx+3,ny+3));
-        const Range* ranges = toml ? &fullDomain : initSetting.logRange;
-        const int rangeCount = toml ? int(domainDue) : initSetting.countOfRanges;
+        const int rectangles = (!toml || rangesDue) ? initSetting.countOfRanges : 0;
+        const int rangeCount = rectangles + int(domainDue);
+        auto rectangle = [&](int index) -> const Range& {
+            return index < rectangles ? initSetting.logRange[index] : fullDomain;
+        };
         const bool packed = rangeCount == 0;
         const int count = gaugesDue ? initSetting.countOfGauges : 0;
         if (!count && packed) return;
@@ -690,7 +696,7 @@ namespace {
         // texture. Gauge-only logs pack one RGBA texel per gauge into one row.
         bool copiedDomain = false;
         for (int r = 0; r < rangeCount; ++r) {
-            const Range& range = ranges[r];
+            const Range& range = rectangle(r);
             if (range.bottomLeft.x < 0 || range.bottomLeft.y < 0 ||
                 range.topRight.x >= nx+4 || range.topRight.y >= ny+4 ||
                 range.topRight.x < range.bottomLeft.x || range.topRight.y < range.bottomLeft.y)
@@ -717,14 +723,15 @@ namespace {
         MapTexture m(*context, *target);
 
 		for (int r = 0; r < rangeCount; ++r){
-			std::string fileName = toml ? initSetting.fullDomainOutput : initSetting.logPath + "/" + ranges[r].name +".txt";	
+			const Range& range = rectangle(r);
+            std::string fileName = toml ? range.name : initSetting.logPath + "/" + range.name +".txt";	
 			std::ofstream myfile;
 			if (!myfile.is_open()){
 				myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
 			}
 			if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
-			for (int j = ranges[r].bottomLeft.y; j <= ranges[r].topRight.y; ++j) {
-				for (int i = ranges[r].bottomLeft.x; i <= ranges[r].topRight.x; ++i) {
+			for (int j = range.bottomLeft.y; j <= range.topRight.y; ++j) {
+				for (int i = range.bottomLeft.x; i <= range.topRight.x; ++i) {
 						const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
 						const float *p = reinterpret_cast<const float*>(q) + i * 4;
 						myfile << i << "\t" << j << "\t" << p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3] << "\n";
@@ -1890,8 +1897,12 @@ void ShallowWaterEngine::timestep()
 		//// Dumping to file ////
 		const bool gaugesDue = initSetting.doLog && timestep_count % initSetting.logStep == 0;
         const bool domainDue = initSetting.fullDomainLog && timestep_count % initSetting.fullDomainStep == 0;
-        if (gaugesDue || domainDue) {
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time, gaugesDue, domainDue);
+        const bool rangesDue = initSetting.tomlCase && initSetting.countOfRanges > 0 &&
+                               timestep_count % initSetting.rangeLogStep == 0;
+        const bool sharedAxisDue = !initSetting.sharedTimePrefix.empty() &&
+                                   timestep_count % initSetting.rangeLogStep == 0;
+        if (gaugesDue || domainDue || rangesDue || sharedAxisDue) {
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time, gaugesDue, domainDue, rangesDue, sharedAxisDue);
 			//myfile.close();
 		}
 		timestep_count++;
@@ -3880,7 +3891,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   0,
                   0);
 
-    if (initSetting.countOfGauges > 0 && !initSetting.countOfRanges)
+    if (initSetting.countOfGauges > 0 && (initSetting.tomlCase || !initSetting.countOfRanges))
         CreateTexture(device, initSetting.countOfGauges, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT,
                       true, m_gaugeStaging, 0, 0);
     CreateTexture(device, 1, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT, true, m_cursorStaging, 0, 0);

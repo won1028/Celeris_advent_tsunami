@@ -28,6 +28,18 @@ public:
         }
         table=cpptoml::parser(in).parse();
     }
+    explicit Config(std::shared_ptr<cpptoml::table> item) : table(item) {}
+    template<class F> void records(const std::string& key, F read) {
+        if (!table->contains_qualified(key)) return;
+        auto rows = table->get_table_array_qualified(key);
+        require(bool(rows), "Expected [[" + key + "]]");
+        used.insert(key);
+        for (const auto& row : *rows) {
+            Config item(row);
+            read(item);
+            item.verify(*row);
+        }
+    }
     template<class T> T value(const std::string& key, T fallback) {
         if (!table->contains_qualified(key)) return fallback;
         used.insert(key);
@@ -143,7 +155,7 @@ void boundary(Config& c,const std::string& file,const std::string& side,Boundary
     b.type=c.str(p+"type",b.type);
     require(b.type=="Solid" || b.type=="Sponge" || b.type=="Periodic" || b.type=="SineWave" ||
             b.type=="IrregularWaves" || b.type=="UniformTimeSeries","Unknown boundary type: "+b.type);
-    b.width=c.integer(p+"width_cells",b.width,1,16384);
+    b.width=c.integer(p+"width_cells",b.width,0,16384);
     b.waterLevel=c.number(p+"sea_level_m",b.waterLevel);
     if(b.type=="SineWave") {
         b.sineWaveSetting.amplitude=c.number(p+"amplitude_m",0);
@@ -164,12 +176,42 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     Config c(file);
     s.tomlCase=true;
     s.project_name=c.str("name","Celeris");
-    s.bathymetryFileName=resolve(file,c.str("domain.bathymetry_file"));
-    require(bool(std::ifstream(s.bathymetryFileName)), "Cannot open "+s.bathymetryFileName);
-    s.nx=c.integer("domain.nx",0,4,16380); s.ny=c.integer("domain.ny",0,4,16380);
-    s.width=c.number("domain.width_m",0); s.length=c.number("domain.length_m",0);
+    const auto bathy=c.str("domain.bathymetry_file");
+    if (!bathy.empty()) {
+        s.bathymetryFileName=resolve(file,bathy);
+        require(bool(std::ifstream(s.bathymetryFileName)), "Cannot open "+s.bathymetryFileName);
+    }
+    s.nx=c.integer("domain.nx",s.nx,4,16380); s.ny=c.integer("domain.ny",s.ny,4,16380);
+    s.width=c.number("domain.width_m",s.width); s.length=c.number("domain.length_m",s.length);
     require(s.width>0 && s.length>0,"domain.width_m and domain.length_m must be positive");
     s.stillWaterElevation=c.number("domain.still_water_elevation_m",0);
+    auto inputPath = [&](const std::string& key, std::string& destination) {
+        auto path = c.str(key);
+        if (path.empty()) return;
+        destination = resolve(file, path);
+        require(bool(std::ifstream(destination)), "Cannot open " + destination);
+    };
+    inputPath("domain.hot_start_file", s.initWFileName);
+    inputPath("wavemaker.file", s.WaveMakerFileName);
+    s.XAXIS = c.integer("wavemaker.x_axis", s.XAXIS, 0, 1);
+    s.YAXIS = c.integer("wavemaker.y_axis", s.YAXIS, 0, 1);
+    s.NStart = c.number("wavemaker.start", s.NStart);
+    s.NEnd = c.number("wavemaker.end", s.NEnd);
+    s.delta_width = c.number("wavemaker.delta_width", s.delta_width);
+    auto& tide = s.tideSurgeSLR;
+    tide.autoValue = c.value("tide_surge_slr.auto", tide.autoValue);
+    tide.minValue = c.number("tide_surge_slr.min_m", tide.minValue);
+    tide.maxValue = c.number("tide_surge_slr.max_m", tide.maxValue);
+    tide.setValue = c.number("tide_surge_slr.set_m", tide.setValue);
+    s.exponential_moving_average_alpha = c.number("model.exponential_moving_average_alpha",
+                                                  s.exponential_moving_average_alpha);
+    c.records("solitary_waves", [&](Config& wave) {
+        require(s.countOfSolitons < InitSetting::MAX_NUM_SOLITARY, "Too many solitary waves");
+        const double h = wave.number("height_m", 0);
+        const double theta = wave.number("direction_deg", 0) * 0.0174532925199433;
+        const double x = wave.number("x_m", 0), y = wave.number("y_m", 0);
+        s.solitons[s.countOfSolitons++] = Soliton(h, theta, x, y, wave.number("length_m", 1e30f));
+    });
     auto model=c.str("model.type","NLSW"), grid=c.str("model.grid","Spherical");
     require(model=="NLSW" || model=="BSNQ","Unknown model.type");
     require(grid=="Spherical" || grid=="Cartesian","Unknown model.grid");
@@ -193,7 +235,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.okada_enabled=c.value("deform.enabled",false);
     require(c.str("deform.model","Okada")=="Okada","Unknown deformation model");
     auto faults=c.str("deform.fault_file");
-    if(s.okada_enabled) {
+    if(s.okada_enabled && !faults.empty()) {
         readCsv(resolve(file,faults),{"lon_deg","lat_deg","strike_deg","dip_deg","rake_deg","length_m","width_m","depth_m","slip_m"},[&](const Record& r){
             OkadaSetting f; f.enabled=true;
             f.lon_deg=numeric(r,"lon_deg"); f.lat_deg=numeric(r,"lat_deg");
@@ -203,36 +245,96 @@ void readTomlCase(const std::string& file, InitSetting& s) {
             require(f.length_m>0 && f.width_m>0 && std::abs(f.lat_deg)<=90,"Invalid fault geometry");
             s.okada_faults.push_back(f);
         });
-        require(!s.okada_faults.empty(),"Enabled Okada source has no faults");
     }
+    c.records("deform.faults", [&](Config& row) {
+        require(faults.empty(), "Choose fault_file or [[deform.faults]]");
+        OkadaSetting f;
+        f.enabled = true;
+        f.lon_deg = row.number("lon_deg", 0); f.lat_deg = row.number("lat_deg", 0);
+        f.strike_deg = row.number("strike_deg", 0); f.dip_deg = row.number("dip_deg", 90);
+        f.rake_deg = row.number("rake_deg", 0); f.slip_m = row.number("slip_m", 0);
+        f.length_m = row.number("length_m", 0); f.width_m = row.number("width_m", 0);
+        f.depth_m = row.number("depth_m", 0);
+        require(f.length_m>0 && f.width_m>0 && std::abs(f.lat_deg)<=90, "Invalid fault geometry");
+        s.okada_faults.push_back(f);
+    });
+    require(!s.okada_enabled || !s.okada_faults.empty(), "Enabled Okada source has no faults");
     boundary(c,file,"west",s.westBoundary,s.westIrrWaveFileName);
     boundary(c,file,"east",s.eastBoundary,s.eastIrrWaveFileName);
     boundary(c,file,"south",s.southBoundary,s.southIrrWaveFileName);
     boundary(c,file,"north",s.northBoundary,s.northIrrWaveFileName);
     auto gauges=c.str("gauges.locations_file");
+    const bool loggingEnabled = c.value("output.enabled", true);
     s.doLog=c.value("gauges.enabled",false);
     s.logStep=c.integer("gauges.log_step",100,1,2147483647);
-    s.gaugeOutput=resolve(file,c.str("gauges.output_file","gauges.txt"));
+    s.logPath = resolve(file, c.str("output.directory", "."));
+    const std::string outputBase = s.logPath + "/";
+    auto timeAxis = c.str("output.time_axis_prefix");
+    if (!timeAxis.empty()) s.sharedTimePrefix = resolve(outputBase,timeAxis);
+    s.rangeLogStep = c.integer("output.range_log_step",s.logStep,1,2147483647);
+    c.records("output.ranges", [&](Config& range) {
+        require(s.countOfRanges < InitSetting::MAX_NUM_RANGE, "Too many output ranges");
+        const int x0 = range.integer("x_min",-1,0,s.nx+3);
+        const int y0 = range.integer("y_min",-1,0,s.ny+3);
+        const int x1 = range.integer("x_max",-1,x0,s.nx+3);
+        const int y1 = range.integer("y_max",-1,y0,s.ny+3);
+        s.logRange[s.countOfRanges++] = Range(resolve(outputBase,range.str("output_file")),
+                                               Point(x0,y0),Point(x1,y1));
+    });
+    s.gaugeOutput=resolve(outputBase,c.str("gauges.output_file","gauges.txt"));
     s.gaugesFilename=s.gaugeOutput;
-    s.logPath=resolve(file,".");
+    const auto coords = c.str("gauges.coordinates","lonlat");
+    require(coords=="lonlat" || coords=="grid", "gauges.coordinates must be lonlat or grid");
     if(!gauges.empty()) {
-        s.gaugesAreGeo=true;
-        readCsv(resolve(file,gauges),{"Gauge Name","lon","lat"},[&](const Record& r){
+        s.gaugesAreGeo = coords=="lonlat";
+        const std::vector<std::string> columns = {"Gauge Name", s.gaugesAreGeo?"lon":"i", s.gaugesAreGeo?"lat":"j"};
+        readCsv(resolve(file,gauges),columns,[&](const Record& r){
             require(s.countOfGauges<InitSetting::MAX_NUM_GAUGE,"Too many gauges");
             auto name=r.at("Gauge Name");
             require(!name.empty() && name.find('\t')==std::string::npos,"Invalid gauge name");
-            double lon=numeric(r,"lon"),lat=numeric(r,"lat");
-            require(std::abs(lat)<=90,"Latitude outside [-90,90]");
-            s.logGaugeLonLat[s.countOfGauges++]=GeoPoint(lon,lat);
+            const int id = s.countOfGauges++;
+            if (s.gaugesAreGeo) {
+                double lon=numeric(r,"lon"),lat=numeric(r,"lat");
+                require(std::abs(lat)<=90,"Latitude outside [-90,90]");
+                s.logGaugeLonLat[id]=GeoPoint(lon,lat);
+            } else {
+                const double i=numeric(r,"i"), j=numeric(r,"j");
+                require(i==std::floor(i) && j==std::floor(j) && i>=0 && j>=0 &&
+                        i<=s.nx+3 && j<=s.ny+3, "Invalid gauge texture index");
+                s.logGauges[id]=Point(static_cast<int>(j), static_cast<int>(i));
+            }
             s.gaugeNames.push_back(name);
         });
     }
+    c.records("gauges.stations", [&](Config& row) {
+        require(gauges.empty(), "Choose locations_file or [[gauges.stations]]");
+        require(s.countOfGauges<InitSetting::MAX_NUM_GAUGE, "Too many gauges");
+        const int id=s.countOfGauges++;
+        auto name=row.str("name","G"+std::to_string(id+1));
+        require(!name.empty() && name.find_first_of("\t\r\n")==std::string::npos,"Invalid station name");
+        s.gaugeNames.push_back(name);
+        s.gaugesAreGeo=coords=="lonlat";
+        if (s.gaugesAreGeo) {
+            const double lon=row.number("lon", std::numeric_limits<double>::quiet_NaN());
+            const double lat=row.number("lat", std::numeric_limits<double>::quiet_NaN());
+            require(std::abs(lat)<=90, "Invalid station latitude");
+            s.logGaugeLonLat[id]=GeoPoint(lon,lat);
+        } else {
+            const int i=row.integer("i",-1,0,s.nx+3), j=row.integer("j",-1,0,s.ny+3);
+            s.logGauges[id]=Point(j,i);
+        }
+    });
+    s.doLog = s.doLog && loggingEnabled;
     require(!s.doLog || s.countOfGauges>0,"Enabled gauge output requires station rows");
-    s.fullDomainLog=c.value("full_domain.enabled",false);
+    s.fullDomainLog=c.value("full_domain.enabled",false) && loggingEnabled;
+    if (!loggingEnabled) {
+        s.countOfRanges = 0;
+        s.sharedTimePrefix.clear();
+    }
     s.fullDomainStep=c.integer("full_domain.log_step",100,1,2147483647);
-    s.fullDomainOutput=resolve(file,c.str("full_domain.output_file","full_domain.txt"));
+    s.fullDomainOutput=resolve(outputBase,c.str("full_domain.output_file","full_domain.txt"));
     s.saveMaxWave=c.value("max_eta.enabled",true);
-    s.maxWavePrefix=resolve(file,c.str("max_eta.output_prefix","max_wave"));
+    s.maxWavePrefix=resolve(outputBase,c.str("max_eta.output_prefix","max_wave"));
     auto& v=s.graphics;
     v.verticalScale=c.number("graphics.vertical_scale",v.verticalScale);
     v.gridOn=c.value("graphics.show_grid",v.gridOn);
@@ -254,5 +356,19 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     v.camera.x=c.number("camera.x",v.camera.x); v.camera.y=c.number("camera.y",v.camera.y);
     v.camera.z=c.number("camera.z",v.camera.z); v.camera.pitch=c.number("camera.pitch",v.camera.pitch);
     v.camera.yaw=c.number("camera.yaw",v.camera.yaw);
+    surface.showDissipation = c.value("graphics.show_dissipation", surface.showDissipation);
+    surface.dissipationThreshold = c.number("graphics.dissipation_threshold", surface.dissipationThreshold);
+    surface.whiteWaterDecay = c.number("graphics.whitewater_decay", surface.whiteWaterDecay);
+    surface.autoInundationDepth = c.value("graphics.inundation_auto", surface.autoInundationDepth);
+    surface.showInundatedArea = c.value("graphics.show_inundation", surface.showInundatedArea);
+    surface.drylandDepthOfInundation = c.number("graphics.inundation_depth_m", surface.drylandDepthOfInundation);
+    surface.maxInundation = c.number("graphics.inundation_max_m", surface.maxInundation);
+    v.lighting.ambientLight = c.number("graphics.ambient", v.lighting.ambientLight);
+    v.lighting.sun_altitude = c.number("graphics.sun_altitude_deg", v.lighting.sun_altitude);
+    v.lighting.sun_azimuth = c.number("graphics.sun_azimuth_deg", v.lighting.sun_azimuth);
+    v.fresnelCoef = c.number("graphics.fresnel_coefficient", v.fresnelCoef);
+    v.refractive_index = c.number("graphics.refractive_index", v.refractive_index);
+    v.att_1 = c.number("graphics.attenuation_1", v.att_1);
+    v.att_2 = c.number("graphics.attenuation_2", v.att_2);
     c.verify(*c.table);
 }

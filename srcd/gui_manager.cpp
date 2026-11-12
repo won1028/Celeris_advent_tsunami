@@ -468,6 +468,18 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
     ImGui::PushFont(titleFont);
     ImGui::TextWrapped("%s", initSetting.project_name.c_str());
     ImGui::PopFont();
+    auto fitNextButton = [](const char* label) {
+        const float needed = ImGui::CalcTextSize(label).x + 2*ImGui::GetStyle().FramePadding.x;
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + needed <=
+            ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+    };
+    if (ImGui::Button(paused ? "Resume" : "Pause")) switchPause();
+    fitNextButton("Reset run");
+    if (ImGui::Button("Reset run")) { initSetting.rereadBathy = true; g_reset_type = R_MESH; }
+    fitNextButton(popup ? "Attach control" : "Popup control");
+    if (ImGui::Button(popup ? "Attach control" : "Popup control")) switchHost = true;
+    fitNextButton(fixedView ? "Return" : "Fixed view");
+    if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
     if (ImGui::CollapsingHeader("Source and domain", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::TextWrapped("Case: %s", initSetting.initCMLName.c_str());
         ImGui::TextWrapped("Bathymetry: %s", initSetting.bathymetryFileName.c_str());
@@ -551,18 +563,6 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
         }
         ImGui::PopStyleVar();
     }
-    auto fitNextButton = [](const char* label) {
-        const float needed = ImGui::CalcTextSize(label).x + 2*ImGui::GetStyle().FramePadding.x;
-        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + needed <=
-            ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
-    };
-    if (ImGui::Button(paused ? "Resume" : "Pause")) switchPause();
-    fitNextButton("Reset run");
-    if (ImGui::Button("Reset run")) { initSetting.rereadBathy = true; g_reset_type = R_MESH; }
-    fitNextButton(popup ? "Attach control" : "Popup control");
-    if (ImGui::Button(popup ? "Attach control" : "Popup control")) switchHost = true;
-    fitNextButton(fixedView ? "Return" : "Fixed view");
-    if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
     if (ImGui::BeginTabBar("simulation")) {
         if (ImGui::BeginTabItem("Visual Options")) { DrawVisualOptions(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map); ImGui::EndTabItem(); }

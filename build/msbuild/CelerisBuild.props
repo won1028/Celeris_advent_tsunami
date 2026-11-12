@@ -1,9 +1,9 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <LinkIncremental>false</LinkIncremental>
-    <RepoRoot>$(MSBuildThisFileDirectory)..\</RepoRoot>
-    <IntDir>$(RepoRoot)build\$(MSBuildProjectName)\</IntDir>
-    <OutDir>$(RepoRoot)build\lib\</OutDir>
+    <RepoRoot>$(MSBuildThisFileDirectory)..\..\</RepoRoot>
+    <IntDir>$(RepoRoot)build\out\$(MSBuildProjectName)\</IntDir>
+    <OutDir>$(RepoRoot)build\out\lib\</OutDir>
     <OutDir Condition="'$(ConfigurationType)'=='Application'">$(RepoRoot)</OutDir>
     <IncludePath>$(DXSDK_DIR)\Include;$(IncludePath)</IncludePath>
     <LibraryPath>$(DXSDK_DIR)\Lib\x64;$(BOOST_ROOT)\stage\lib;$(LibraryPath)</LibraryPath>

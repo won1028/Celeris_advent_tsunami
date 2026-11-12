@@ -33,6 +33,9 @@ the repository root:
 
     .\build\build.cmd
 
+The imgui branch includes the Dear ImGui v1.91.9b core and Win32/DX11
+backend sources in library/imgui, together with the upstream license.
+
 The script compiles the sources in srcd/ and library/, writes intermediate
 files to build/out/ and places Celeris.exe in the repository root.
 
@@ -58,8 +61,11 @@ The source consists of three projects:
 1) Coercri -- This is a simple wrapper library around operating system
 functions (graphics, sounds and so on).
 
-2) Guichan -- This is an open source GUI library which was used to
-create the buttons and sliders at the right-hand side of the screen.
+2) Dear ImGui -- The Win32 and DirectX 11 backends render the tsunami
+control panel. Case shows the source and cursor readings. Gauges lists the
+configured logging stations. Controls edits model and display settings.
+Output requests bathymetry and inundation exports. Press P to pause/resume.
+The historical Guichan sources are excluded from this build.
 
 3) Celeris-- This is the main project. Briefly, the main files are as follows:
 
@@ -95,3 +101,4 @@ The four components are:
 
 Each source code file identifies clearly (at the top of the file)
 which licence applies to that file.
+

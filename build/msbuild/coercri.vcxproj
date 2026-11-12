@@ -22,11 +22,6 @@
     <ClCompile Include="..\..\library\coercri\dx11\gfx\dx11_graphic.cpp" />
     <ClCompile Include="..\..\library\coercri\dx11\gfx\dx11_window.cpp" />
     <ClCompile Include="..\..\library\coercri\dx11\gfx\primitive_batch.cpp" />
-    <ClCompile Include="..\..\library\coercri\gcn\cg_font.cpp" />
-    <ClCompile Include="..\..\library\coercri\gcn\cg_graphics.cpp" />
-    <ClCompile Include="..\..\library\coercri\gcn\cg_image.cpp" />
-    <ClCompile Include="..\..\library\coercri\gcn\cg_input.cpp" />
-    <ClCompile Include="..\..\library\coercri\gcn\cg_listener.cpp" />
     <ClCompile Include="..\..\library\coercri\gfx\bitmap_font.cpp" />
     <ClCompile Include="..\..\library\coercri\gfx\gfx_context.cpp" />
     <ClCompile Include="..\..\library\coercri\gfx\key_name.cpp" />

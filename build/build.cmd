@@ -34,3 +34,4 @@ exit /b 1
 :tools_missing
 echo Install Visual Studio Build Tools with MSBuild, MSVC v143 x64 and a Windows SDK.
 exit /b 1
+

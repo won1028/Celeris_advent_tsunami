@@ -292,8 +292,6 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 	float hc = txWater.Load(idx).a; // SOON
 	output.hc = hc; // SOON
 
-    // simple way to ensure there is no "gap" at the edge of the box
-    if (idx.x==2 || idx.y==2 || idx.x==nx_plus_1 || idx.y==ny_plus_1) w.r = B;
 
     // calculate water depth, this is used in the pixel shader
 	float h = (w.r - B);

@@ -772,6 +772,15 @@ void UpdateTerrainHeightfield(){
 
     preprocessCornerBathymetry(nx, ny);
 
+    for (int j = 0; j < ny + 4; ++j) {
+        for (int i = 0; i < nx + 4; ++i) {
+            if (i >= 2 && i <= nx+1 && j >= 2 && j <= ny+1) continue;
+            const int x = std::max(2, std::min(nx+1, i));
+            const int y = std::max(2, std::min(ny+1, j));
+            g_bottom[j*pitch+i].BA = g_bottom[y*pitch+x].BA;
+        }
+    }
+
     // 6) fill metric entries
     for (int j = 0; j < ny + 4; ++j) {
         for (int i = 0; i < nx + 4; ++i) {

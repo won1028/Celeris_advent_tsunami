@@ -183,6 +183,7 @@ struct GeoPoint { // jewon log
 };
 
 struct Range {
+    bool fullDomain = false;
 	std::string name;
 	Point bottomLeft;
 	Point topRight;

@@ -2089,23 +2089,30 @@ struct LocalSamples
     float wet_here, wet_west, wet_east, wet_south, wet_north;
 };
 
-LocalSamples load_local(int3 idx)
+LocalSamples load_local(int3 idx, int2 dir)
 {
     LocalSamples state;
 
+    int3 westIdx = idx + int3(-1,0,0), eastIdx = idx + int3(1,0,0);
+    int3 southIdx = idx + int3(0,-1,0), northIdx = idx + int3(0,1,0);
+    if (dir.x < 0) westIdx.x = max(westIdx.x,2);
+    if (dir.x > 0) eastIdx.x = min(eastIdx.x,boundary_nx-3);
+    if (dir.y < 0) southIdx.y = max(southIdx.y,2);
+    if (dir.y > 0) northIdx.y = min(northIdx.y,boundary_ny-3);
+
     // state = {w, hu, hv, hc} = {r, g, b, a} (cell average)
     state.here  = txState.Load(idx);
-    state.west  = txState.Load(idx + int3(-1, 0, 0));
-    state.east  = txState.Load(idx + int3( 1, 0, 0));
-    state.south = txState.Load(idx + int3( 0,-1, 0));
-    state.north = txState.Load(idx + int3( 0, 1, 0));
+    state.west  = txState.Load(westIdx);
+    state.east  = txState.Load(eastIdx);
+    state.south = txState.Load(southIdx);
+    state.north = txState.Load(northIdx);
 
     // B = {BY, BX, BA} = {r, g, b}
     state.BA_here  = txBottom.Load(idx).b;
-    state.BA_west  = txBottom.Load(idx + int3(-1, 0, 0)).b;
-    state.BA_east  = txBottom.Load(idx + int3( 1, 0, 0)).b;
-    state.BA_south = txBottom.Load(idx + int3( 0,-1, 0)).b;
-    state.BA_north = txBottom.Load(idx + int3( 0, 1, 0)).b;
+    state.BA_west  = txBottom.Load(westIdx).b;
+    state.BA_east  = txBottom.Load(eastIdx).b;
+    state.BA_south = txBottom.Load(southIdx).b;
+    state.BA_north = txBottom.Load(northIdx).b;
 
     // h = w - BA
     state.h_here  = state.here.r - state.BA_here;
@@ -2141,7 +2148,10 @@ float2 laplacian_huhv(const LocalSamples state)
 // Sponge coefficient
 float4 SpongeCoef(int3 idx, int2 dir, int BoundaryWidth, float seaLevel)
 {
-    LocalSamples state = load_local(idx);
+    // Both sponge ghost layers use the updated physical edge, including at corners.
+    idx.xy = clamp(idx.xy, int2(2,2), int2(boundary_nx-3,boundary_ny-3));
+    if (BoundaryWidth == 0) return txState.Load(idx);
+    LocalSamples state = load_local(idx,dir);
     float4 new_state = txState.Load(idx);
 
     float f = DoSpongeFunction(idx, dir, BoundaryWidth);

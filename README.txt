@@ -61,8 +61,12 @@ top-level name key is accepted and ignored.
 Relative inputs start at the TOML file's directory. Relative outputs use
 output.directory, which defaults to the TOML file's directory.
 Create parent directories before running and use separate names for inputs
-and outputs. Existing time series are appended; use a fresh output location
-for an independent run.
+and outputs. New runs and resets reserve unused output names. If gauges.txt exists,
+the next run writes gauges(1).txt. Samples within a run share its file.
+Two ghost layers extend the nx by ny physical grid on every side.
+Initial state and cell-average bed elevations copy the nearest physical
+cell, including the corners. The solver then applies the selected boundary
+conditions (e.g. periodic exchange or sponge damping).
 
 * Geographic domain: supply nx, ny, minlon, minlat, dlon, dlat and
   bathymetry_file under [domain]. The first sample is (minlon,minlat);
@@ -94,12 +98,18 @@ for an independent run.
   name as the last tab-separated field. The first column is the zero-based
   station ID in original CSV order. Column sorting in the GUI changes
   only the table view.
-* output.full: enabled, log_step and output_file independently control
-  whole-texture snapshots (including ghost cells, as in CML fullDomain).
-  Both sampled outputs have their own <output_file>.time.txt and
-  <output_file>.time-elapsed.txt axes. log_step counts solver steps.
-* max_eta: enabled controls the rolling binary checkpoint and final text
-  export. output_prefix selects both <prefix>.bin and <prefix>.txt.
+  Gauge output i,j are zero-based physical indices (southwest = 0,0).
+  A legacy gauge explicitly sampling a ghost has an out-of-domain index.
+* output.full: output_file supplies a basename. Each sampled solver step
+  produces four scalar grids: <base>_<step>_w.cbf (surface elevation),
+  _hu.cbf, _hv.cbf (depth-integrated momenta) and _hc.cbf (scalar mass).
+  <base>.files.txt lists step, simulation seconds and snapshot prefix.
+  Time axes use <base>.time.txt and <base>.time-elapsed.txt. Gauge axes
+  use <gauge-file>.time.txt and <gauge-file>.time-elapsed.txt.
+* max_eta: output_prefix selects the rolling .bin checkpoint, the final
+  .cbf (max_w) and _h_at_max.cbf (depth at that maximum). All snapshot
+  and peak CBFs have [nlon] nx, [nlat] ny, a separator and ny rows of nx
+  values, ordered west to east and south to north without ghost cells.
 * graphics and camera: see the example for colormap and grid settings.
   For a manual camera set camera.auto = false and specify x, y, z, pitch,
   yaw (angles in radians) and fov_deg.

@@ -43,6 +43,8 @@
 #include <complex>
 #include <cstdio>
 #include <cstdint>
+#include <map>
+#include <iomanip>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -666,7 +668,97 @@ namespace {
 		ID3D11Buffer *t_cst_buf = cbuffer;
 	    context->PSSetConstantBuffers(1, 1, &t_cst_buf);
 	}
-	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, bool gaugesDue, bool domainDue, bool rangesDue, bool sharedAxisDue)
+    int boundaryStripWidth(const BoundarySetting& boundary)
+    {
+        // A zero-width sponge still supplies the two extrapolated ghost cells.
+        return boundary.type == "Sponge" ? std::max(2, boundary.width) : boundary.width;
+    }
+
+    // Reserve all members of a result together, even for simultaneous runs.
+    std::string reserveGroup(const std::string& stem, const std::vector<std::string>& endings)
+    {
+        for (unsigned suffix = 0; ; ++suffix) {
+            const std::string base = suffix ? stem + "(" + std::to_string(suffix) + ")" : stem;
+            std::vector<std::string> reserved;
+            DWORD error = ERROR_SUCCESS;
+            for (const auto& ending : endings) {
+                const std::string path = base + ending;
+                HANDLE handle = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                            FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (handle == INVALID_HANDLE_VALUE) { error = GetLastError(); break; }
+                CloseHandle(handle);
+                reserved.push_back(path);
+            }
+            if (error == ERROR_SUCCESS) return base;
+            for (const auto& path : reserved) DeleteFileA(path.c_str());
+            if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
+                throw std::runtime_error("Cannot create output: " + base + endings[reserved.size()]);
+        }
+    }
+
+    std::string extensionOf(const std::string& path)
+    {
+        const auto dot = path.find_last_of('.');
+        const auto slash = path.find_last_of("/\\");
+        if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+        return path.substr(dot);
+    }
+
+    std::map<std::string,std::string> runPaths;
+    std::string runBase(const std::string& role, const std::string& stem, const std::vector<std::string>& endings)
+    {
+        const auto key = role + "|" + stem + "|" + endings.front();
+        auto found = runPaths.find(key);
+        if (found != runPaths.end()) return found->second;
+        return runPaths[key] = reserveGroup(stem, endings);
+    }
+
+    std::string logOutput(const std::string& role, const std::string& path, bool timeAxes)
+    {
+        const auto ext = extensionOf(path);
+        std::vector<std::string> endings{ext};
+        if (timeAxes) {
+            endings.push_back(ext + ".time.txt");
+            endings.push_back(ext + ".time-elapsed.txt");
+        }
+        return runBase(role, path.substr(0,path.size()-ext.size()), endings) + ext;
+    }
+
+    void cbfHeader(std::ostream& out, unsigned nx, unsigned ny)
+    {
+        out << "[nlon] " << nx << "\n[nlat] " << ny << "\n====================\n"
+            << std::setprecision(9);
+    }
+
+    std::string snapshotBase(const std::string& path)
+    {
+        const auto stem = path.substr(0,path.size()-extensionOf(path).size());
+        return runBase("full",stem,{".time.txt",".time-elapsed.txt",".files.txt"});
+    }
+
+    void writeSnapshot(const std::string& path, int step, float time, MapTexture& m, int nx, int ny)
+    {
+        const auto base = snapshotBase(path);
+        const std::vector<std::string> endings{"_w.cbf","_hu.cbf","_hv.cbf","_hc.cbf"};
+        const auto frame = reserveGroup(base + "_" + std::to_string(step), endings);
+        for (int k = 0; k < 4; ++k) {
+            std::ofstream out(frame + endings[k]);
+            cbfHeader(out,nx,ny);
+            for (int j = 0; j < ny; ++j) {
+                const auto row = reinterpret_cast<const float*>(static_cast<const char*>(m.msr.pData)
+                                 + size_t(j+2)*m.msr.RowPitch) + 8;
+                for (int i = 0; i < nx; ++i) out << row[4*i+k] << (i+1 == nx ? '\n' : '\t');
+            }
+            out.close();
+            if (!out) throw std::runtime_error("Cannot write snapshot: " + frame + endings[k]);
+        }
+        std::ofstream index(base + ".files.txt",std::ios::app);
+        index << step << "\t" << std::setprecision(9) << time << "\t" << frame << "\n";
+        index.close();
+        if (!index) throw std::runtime_error("Cannot write snapshot index: " + base);
+    }
+
+	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, int step, bool gaugesDue, bool domainDue, bool rangesDue, bool sharedAxisDue)
 	{ // Can get nx and ny using GetTextureSize(...)
         auto writeTimes = [total_time](const std::string& prefix) {
             std::ofstream model(prefix + ".txt", std::ios::app);
@@ -675,14 +767,21 @@ namespace {
                 throw std::runtime_error("Cannot write time axis: " + prefix);
         };
         const bool toml = initSetting.tomlCase;
-        if (toml) {
-            if (sharedAxisDue) writeTimes(initSetting.sharedTimePrefix);
-            if (rangesDue) for (int i=0; i<initSetting.countOfRanges; ++i)
-                writeTimes(initSetting.logRange[i].name + ".time");
-            if (gaugesDue) writeTimes(initSetting.gaugeOutput + ".time");
-            if (domainDue) writeTimes(initSetting.fullDomainOutput + ".time");
-        } else writeTimes(initSetting.logPath + "/" + initSetting.timeAxisFilename);
-        Range fullDomain(initSetting.fullDomainOutput, Point(0,0), Point(nx+3,ny+3));
+        auto rangePath = [toml](const Range& range) {
+            return toml ? range.name : initSetting.logPath + "/" + range.name + ".txt";
+        };
+        std::string gaugeFile;
+        if (gaugesDue && initSetting.countOfGauges) {
+            gaugeFile = logOutput("gauges",toml ? initSetting.gaugeOutput :
+                initSetting.logPath + "/" + initSetting.gaugesFilename + ".txt",toml);
+            if (toml) writeTimes(gaugeFile + ".time");
+        }
+        if (!toml || sharedAxisDue) {
+            const auto prefix = toml ? initSetting.sharedTimePrefix : initSetting.logPath + "/" + initSetting.timeAxisFilename;
+            writeTimes(runBase("time",prefix,{".txt","-elapsed.txt"}));
+        }
+        Range fullDomain(initSetting.fullDomainOutput, Point(2,2), Point(nx+1,ny+1));
+        fullDomain.fullDomain = true;
         const int rectangles = (!toml || rangesDue) ? initSetting.countOfRanges : 0;
         const int rangeCount = rectangles + int(domainDue);
         auto rectangle = [&](int index) -> const Range& {
@@ -724,7 +823,14 @@ namespace {
 
 		for (int r = 0; r < rangeCount; ++r){
 			const Range& range = rectangle(r);
-            std::string fileName = toml ? range.name : initSetting.logPath + "/" + range.name +".txt";	
+            const auto path = rangePath(range);
+            if (range.fullDomain) {
+                writeSnapshot(path,step,total_time,m,nx,ny);
+                writeTimes(snapshotBase(path) + ".time");
+                continue;
+            }
+            const auto fileName = logOutput("range" + std::to_string(r),path,toml);
+            if (toml) writeTimes(fileName + ".time");
 			std::ofstream myfile;
 			if (!myfile.is_open()){
 				myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -737,10 +843,12 @@ namespace {
 						myfile << i << "\t" << j << "\t" << p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3] << "\n";
 				}
 			}
+            myfile.close();
+            if (!myfile) throw std::runtime_error("Cannot finish " + fileName);
 		}
-		
-		if (!gaugesDue) return;
-		std::string fileName = toml ? initSetting.gaugeOutput : initSetting.logPath + "/" + initSetting.gaugesFilename +".txt";	
+
+        if (!count) return;
+        const auto& fileName = gaugeFile;
 		std::ofstream myfile;
 		if (!myfile.is_open()){
 			myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -759,18 +867,20 @@ namespace {
 			if (ok_geo) {
 				myfile << g << "\t"
 					<< lon_deg << "\t" << lat_deg << "\t"
-					<< i << "\t" << j << "\t"
+					<< i-2 << "\t" << j-2 << "\t"
 					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3];
 			}
 			else {
 				myfile << g << "\t"
 					<< -999.0 << "\t" << -999.0 << "\t"
-					<< i << "\t" << j << "\t"
+					<< i-2 << "\t" << j-2 << "\t"
 					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3];
 			}
             if (toml) myfile << "\t" << initSetting.gaugeNames[g];
             myfile << "\n";
 		}
+        myfile.close();
+        if (!myfile) throw std::runtime_error("Cannot finish " + fileName);
 	}
 
 	void st_DumpToFileForDebug(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, int nx, int ny)
@@ -825,6 +935,8 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
 
 void ShallowWaterEngine::remesh(ResetType reset_type)
 {
+    if (haveMaxWave || maxWaveDirty) dumpMaxWaveToFile();
+    runPaths.clear();
     haveMaxWave = false;
     maxWaveDirty = false;
     createMeshBuffers();
@@ -935,7 +1047,7 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday
       << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
 
-    std::string fileName = initSetting.logPath + "/" + s.str() + ".cbf";
+    std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str(),{".cbf"}) + ".cbf";
     std::ofstream myfile;
     if (!myfile.is_open()) {
         myfile.open(fileName.c_str(), std::ios::out);
@@ -973,7 +1085,7 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
 	
 
-	std::string fileName = initSetting.logPath + "/" + s.str() +"-inundation.txt";	
+	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-inundation",{".txt"}) + ".txt";	
 	std::ofstream myfile;
 	if (!myfile.is_open()){
 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -987,7 +1099,7 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	myfile << "====================================" << "\n";
 
 	for (int j = 2; j < ny + 2; ++j) {
-		for (int i = 2; i <= nx + 2; ++i) {
+		for (int i = 2; i < nx + 2; ++i) {
 			const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
 			const float *p = reinterpret_cast<const float*>(q) + i * 4;
 			myfile << p[0] << "\t" ;
@@ -997,13 +1109,18 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 }
 
 namespace {
-std::string maxWaveBase()
+std::string requestedMaxWaveBase()
 {
     if (initSetting.tomlCase) return initSetting.maxWavePrefix;
     if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
         return initSetting.logPath + "/max_wave";
     const std::string& path = initSetting.initCMLName;
     return path.substr(0, path.find_last_of("/\\") + 1) + "max_wave";
+}
+
+std::string maxWaveBase()
+{
+    return runBase("max",requestedMaxWaveBase(),{".bin",".cbf","_h_at_max.cbf"});
 }
 
 // Replace the last complete file only after the new file closes successfully.
@@ -1073,32 +1190,24 @@ void ShallowWaterEngine::dumpMaxWaveToFile()
         dims[0] != desc.Width-4 || dims[1] != desc.Height-4 || savedTime != total_time)
         throw std::runtime_error("Invalid max-wave checkpoint: " + base + ".bin");
 
-    PendingOutput file(base + ".txt");
-    std::ofstream out(file.temp);
-    if (!out) throw std::runtime_error("Cannot open " + file.temp);
-    out << "# i\tj\tmax_w\th_at_max_w\n";
+    PendingOutput peakFile(base + ".cbf"), depthFile(base + "_h_at_max.cbf");
+    std::ofstream peak(peakFile.temp), depth(depthFile.temp);
+    cbfHeader(peak,dims[0],dims[1]);
+    cbfHeader(depth,dims[0],dims[1]);
     std::vector<float> row(2*dims[0]);
-    std::string block;
-    block.reserve(256*1024);
     for (UINT j = 0; j < dims[1]; ++j) {
         if (!in.read(reinterpret_cast<char*>(row.data()), row.size()*sizeof(float)))
             throw std::runtime_error("Truncated max-wave checkpoint: " + base + ".bin");
         for (UINT i = 0; i < dims[0]; ++i) {
-            char line[96];
-            const int n = std::snprintf(line, sizeof line, "%u\t%u\t%.6g\t%.6g\n",
-                                        i+2, j+2, row[2*i], row[2*i+1]);
-            if (n < 0 || size_t(n) >= sizeof line) throw std::runtime_error("Cannot format max-wave row");
-            block.append(line, n);
-            if (block.size() >= 256*1024) {
-                out.write(block.data(), block.size());
-                block.clear();
-            }
+            const char sep = i+1 == dims[0] ? '\n' : '\t';
+            peak << row[2*i] << sep;
+            depth << row[2*i+1] << sep;
         }
     }
-    out.write(block.data(), block.size());
-    out.close();
-    if (!out) throw std::runtime_error("Cannot finish " + file.temp);
-    file.publish();
+    peak.close(); depth.close();
+    if (!peak || !depth) throw std::runtime_error("Cannot finish max-wave CBF: " + base);
+    peakFile.publish();
+    depthFile.publish();
 }
 
 void ShallowWaterEngine::newTerrainSettings()
@@ -1763,9 +1872,9 @@ void ShallowWaterEngine::timestep()
 		context->Draw(6, 0);
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
-		src_box.left = nx+4 - initSetting.eastBoundary.width;
+		src_box.left = nx+4 - boundaryStripWidth(initSetting.eastBoundary);
 		src_box.right = nx+4;
-		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, nx+4 - initSetting.eastBoundary.width, 0, 0, m_psSimTexture[4].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, nx+4 - boundaryStripWidth(initSetting.eastBoundary), 0, 0, m_psSimTexture[4].get(), 0, &src_box);
 	}
 
 	//north
@@ -1785,9 +1894,9 @@ void ShallowWaterEngine::timestep()
 		context->Draw(6, 0);
 		src_box.left = 0;
 		src_box.right = nx + 4;
-		src_box.top = ny+4 - initSetting.northBoundary.width;
+		src_box.top = ny+4 - boundaryStripWidth(initSetting.northBoundary);
 		src_box.bottom = ny+4;
-		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, 0, ny+4 - initSetting.northBoundary.width , 0, m_psSimTexture[4].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, 0, ny+4 - boundaryStripWidth(initSetting.northBoundary) , 0, m_psSimTexture[4].get(), 0, &src_box);
 	}
 
 	//west
@@ -1806,7 +1915,7 @@ void ShallowWaterEngine::timestep()
 		context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 		context->Draw(6, 0);
 		src_box.left = 0;
-		src_box.right = initSetting.westBoundary.width;
+		src_box.right = boundaryStripWidth(initSetting.westBoundary);
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
 		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, 0, 0, 0, m_psSimTexture[4].get(), 0, &src_box);
@@ -1830,7 +1939,7 @@ void ShallowWaterEngine::timestep()
 		src_box.left = 0;
 		src_box.right = nx + 4;
 		src_box.top = 0;
-		src_box.bottom = initSetting.southBoundary.width;
+		src_box.bottom = boundaryStripWidth(initSetting.southBoundary);
 		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(),
 									   0,  // subresource
 									   0,  // dest x
@@ -1904,7 +2013,7 @@ void ShallowWaterEngine::timestep()
         const bool sharedAxisDue = !initSetting.sharedTimePrefix.empty() &&
                                    timestep_count % initSetting.rangeLogStep == 0;
         if (gaugesDue || domainDue || rangesDue || sharedAxisDue) {
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time, gaugesDue, domainDue, rangesDue, sharedAxisDue);
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time, timestep_count, gaugesDue, domainDue, rangesDue, sharedAxisDue);
 			//myfile.close();
 		}
 		timestep_count++;
@@ -2971,10 +3080,10 @@ void ShallowWaterEngine::createSimBuffers()
 
     CreateSimBuffer(device, m_psGetStatsVertexBuffer, 0, 0, nx/4, ny/4);
 
-	int northBoundaryWidth = initSetting.northBoundary.width;
-	int eastBoundaryWidth  = initSetting.eastBoundary.width;
-	int southBoundaryWidth = initSetting.southBoundary.width;
-	int westBoundaryWidth  = initSetting.westBoundary.width;
+	int northBoundaryWidth = boundaryStripWidth(initSetting.northBoundary);
+	int eastBoundaryWidth  = boundaryStripWidth(initSetting.eastBoundary);
+	int southBoundaryWidth = boundaryStripWidth(initSetting.southBoundary);
+	int westBoundaryWidth  = boundaryStripWidth(initSetting.westBoundary);
 
     CreateSimBuffer(device, m_psBoundaryVertexBuffer[0], 0, ny+4 - northBoundaryWidth, nx+4, ny+4);  // north border
     CreateSimBuffer(device, m_psBoundaryVertexBuffer[1], nx+4 - eastBoundaryWidth, 0, nx+4, ny+4);  // east border
@@ -3582,6 +3691,14 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			*p++ = hc;  // unused // SOON
 		}
 	}
+    // Extend the finished physical state, including hot starts, to the two outer layers.
+    for (int j = 0; j < ny+4; ++j) {
+        for (int i = 0; i < nx+4; ++i) {
+            if (i >= 2 && i <= nx+1 && j >= 2 && j <= ny+1) continue;
+            const int x = std::max(2,std::min(nx+1,i)), y = std::max(2,std::min(ny+1,j));
+            std::copy_n(&ic[4*(y*(nx+4)+x)],4,&ic[4*(j*(nx+4)+i)]);
+        }
+    }
 	fileIn.close();
 
 	// dumpInitialEtaToFile(&ic[0], nx, ny); // jewon log
@@ -4364,7 +4481,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
 	
 
-	std::string fileName = initSetting.logPath + "/" + s.str() + "-Irr" + boundarySide + ".txt";	
+	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-Irr" + boundarySide,{".txt"}) + ".txt";	
 	std::ofstream myfile;
 	if (!myfile.is_open()){
 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);

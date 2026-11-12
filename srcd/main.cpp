@@ -1112,7 +1112,8 @@ bool readInputCML()
 							const int nx = initSetting.nx;
 							const int ny = initSetting.ny;
 
-							initSetting.logRange[rangeCounter] = Range(filename, Point(0,0), Point(nx + 3, ny + 3));
+							initSetting.logRange[rangeCounter] = Range(filename, Point(2,2), Point(nx + 1, ny + 1));
+                            initSetting.logRange[rangeCounter].fullDomain = true;
 
 							++rangeCounter;
 						}

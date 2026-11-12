@@ -319,6 +319,10 @@ private:
     float current_timestep;
 	float old_timestep;
 	float old_old_timestep;
+    void writeMaxWaveCheckpoint();
+    bool haveMaxWave = false, maxWaveDirty = false;
+    ULONGLONG lastMaxWaveSave = 0;
+    Coercri::ComPtrWrapper<ID3D11Texture2D> m_gaugeStaging;
     float total_time;
 	int myTimestep_count;
 

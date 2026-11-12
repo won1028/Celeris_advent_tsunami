@@ -491,7 +491,7 @@ int real_main()
 						if (initSetting.simulationTime >= 0.0f &&
 							engine->getTotalTime() >= initSetting.simulationTime) {
 
-    						engine->dumpMaxWaveToFile();
+    						
 
 							g_quit = true;
 							break;
@@ -520,6 +520,7 @@ int real_main()
         }
     }
 
+    engine->dumpMaxWaveToFile();
     return 0;
 }
 

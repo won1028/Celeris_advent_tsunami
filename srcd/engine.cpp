@@ -41,6 +41,11 @@
 
 #include <iostream>
 #include <complex>
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
 
 #include "coercri/dx11/core/dx_error.hpp"
 #include "coercri/gfx/load_bmp.hpp"
@@ -661,7 +666,7 @@ namespace {
 		ID3D11Buffer *t_cst_buf = cbuffer;
 	    context->PSSetConstantBuffers(1, 1, &t_cst_buf);
 	}
-	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, int nx, int ny, float total_time)
+	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time)
 	{ // Can get nx and ny using GetTextureSize(...)
 		std::string timeAxisFileName = initSetting.logPath + "/" + initSetting.timeAxisFilename +".txt";
 		std::ofstream timeAxisFile;
@@ -678,8 +683,39 @@ namespace {
 		elapsedTimeAxisFile << GetSetting("elapsed time") << "\n";
 
 
-		context->CopyResource(staging, tex);
-		MapTexture m(*context, *staging);
+        const bool packed = initSetting.countOfRanges == 0;
+        const int count = initSetting.countOfGauges;
+        if (!count && packed) return;
+
+        // Range rectangles keep their original coordinates in the full staging
+        // texture. Gauge-only logs pack one RGBA texel per gauge into one row.
+        bool copiedDomain = false;
+        for (int r = 0; r < initSetting.countOfRanges; ++r) {
+            const Range& range = initSetting.logRange[r];
+            if (range.bottomLeft.x < 0 || range.bottomLeft.y < 0 ||
+                range.topRight.x >= nx+4 || range.topRight.y >= ny+4 ||
+                range.topRight.x < range.bottomLeft.x || range.topRight.y < range.bottomLeft.y)
+                throw std::runtime_error("Log range is outside the simulation texture");
+            const D3D11_BOX box = {UINT(range.bottomLeft.x), UINT(range.bottomLeft.y), 0,
+                                   UINT(range.topRight.x+1), UINT(range.topRight.y+1), 1};
+            if (box.left == 0 && box.top == 0 && box.right == UINT(nx+4) && box.bottom == UINT(ny+4)) {
+                if (!copiedDomain) context->CopyResource(staging, tex);
+                copiedDomain = true;
+            } else if (!copiedDomain) {
+                context->CopySubresourceRegion(staging, 0, box.left, box.top, 0, tex, 0, &box);
+            }
+        }
+        ID3D11Texture2D* target = packed ? gaugeStaging : staging;
+        for (int g = 0; g < count; ++g) {
+            const UINT x = UINT(initSetting.logGauges[g].y), y = UINT(initSetting.logGauges[g].x);
+            if (x >= UINT(nx+4) || y >= UINT(ny+4))
+                throw std::runtime_error("Gauge is outside the simulation texture");
+            if (!copiedDomain) {
+                const D3D11_BOX cell = {x, y, 0, x+1, y+1, 1};
+                context->CopySubresourceRegion(target, 0, packed ? UINT(g) : x, packed ? 0 : y, 0, tex, 0, &cell);
+            }
+        }
+        MapTexture m(*context, *target);
 
 		for (int r = 0; r < initSetting.countOfRanges; ++r){
 			std::string fileName = initSetting.logPath + "/" + initSetting.logRange[r].name +".txt";	
@@ -704,8 +740,8 @@ namespace {
 		for (int g = 0; g < initSetting.countOfGauges; ++g){
 			int j = initSetting.logGauges[g].x;
 			int i = initSetting.logGauges[g].y;
-			const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
-			const float *p = reinterpret_cast<const float*>(q) + i * 4;
+            const char* q = static_cast<const char*>(m.msr.pData) + (packed ? 0 : size_t(j) * m.msr.RowPitch);
+            const float* p = reinterpret_cast<const float*>(q) + (packed ? g : i) * 4;
 
 			double lon_deg = 0.0;
 			double lat_deg = 0.0;
@@ -778,6 +814,8 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
 
 void ShallowWaterEngine::remesh(ResetType reset_type)
 {
+    haveMaxWave = false;
+    maxWaveDirty = false;
     createMeshBuffers();
     createSimBuffers();
     createTerrainTexture();
@@ -945,33 +983,108 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	}
 }
 
-void ShallowWaterEngine::dumpMaxWaveToFile() // jewon log
+namespace {
+std::string maxWaveBase()
 {
-    const int nx = GetIntSetting("mesh_size_x");
-    const int ny = GetIntSetting("mesh_size_y");
+    if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
+        return initSetting.logPath + "/max_wave";
+    const std::string& path = initSetting.initCMLName;
+    return path.substr(0, path.find_last_of("/\\") + 1) + "max_wave";
+}
 
-    context->CopyResource(m_psFullSizeStagingTexture.get(),
-                          m_psSimTexture[TEMPT_STATE].get());
+// Replace the last complete file only after the new file closes successfully.
+class PendingOutput {
+public:
+    explicit PendingOutput(const std::string& name)
+        : destination(name), temp(name + "." + std::to_string(GetCurrentProcessId()) + ".tmp") {}
+    ~PendingOutput() { std::remove(temp.c_str()); }
+    void publish() {
+        if (!MoveFileExA(temp.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING))
+            throw std::runtime_error("Cannot replace " + destination);
+    }
+    const std::string destination, temp;
+};
+}
 
-    MapTexture m(*context, *m_psFullSizeStagingTexture.get());
-
-    std::string fileName = initSetting.logPath + "/max_wave.txt";
-    std::ofstream myfile(fileName.c_str(), std::ios::out);
-
-    myfile << "# i\tj\tmax_w\th_at_max_w\n";
-
-    for (int j = 2; j < ny + 2; ++j) {
-        for (int i = 2; i < nx + 2; ++i) {
-            const char* q = reinterpret_cast<const char*>(m.msr.pData)
-                          + j * m.msr.RowPitch;
-            const float* p = reinterpret_cast<const float*>(q) + i * 4;
-
-            myfile << i << "\t"
-                   << j << "\t"
-                   << p[0] << "\t"   // w at max h
-                   << p[1] << "\n";  // max h
+void ShallowWaterEngine::writeMaxWaveCheckpoint()
+{
+    ID3D11Texture2D* peaks = m_psSimTexture[TEMPT_STATE].get();
+    D3D11_TEXTURE2D_DESC desc;
+    peaks->GetDesc(&desc);
+    const std::uint32_t dims[2] = {desc.Width - 4, desc.Height - 4};
+    PendingOutput file(maxWaveBase() + ".bin");
+    std::ofstream out(file.temp, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("Cannot open " + file.temp);
+    out.write("CELMAX01", 8);
+    out.write(reinterpret_cast<const char*>(dims), sizeof dims);
+    out.write(reinterpret_cast<const char*>(&total_time), sizeof total_time);
+    context->CopyResource(m_psFullSizeStagingTexture.get(), peaks);
+    {
+        MapTexture map(*context, *m_psFullSizeStagingTexture);
+        std::vector<float> row(2 * dims[0]);
+        for (UINT j = 0; j < dims[1]; ++j) {
+            const char* line = static_cast<const char*>(map.msr.pData) + size_t(j+2)*map.msr.RowPitch;
+            const float* src = reinterpret_cast<const float*>(line) + 2*4;
+            for (UINT i = 0; i < dims[0]; ++i) {
+                row[2*i] = src[4*i];
+                row[2*i+1] = src[4*i+1];
+            }
+            out.write(reinterpret_cast<const char*>(row.data()), row.size()*sizeof(float));
         }
     }
+    out.close();
+    if (!out) throw std::runtime_error("Cannot finish " + file.temp);
+    file.publish();
+    haveMaxWave = true;
+    maxWaveDirty = false;
+    lastMaxWaveSave = GetTickCount64();
+}
+
+void ShallowWaterEngine::dumpMaxWaveToFile()
+{
+    if (!haveMaxWave && !maxWaveDirty) return; // closed before the first step
+    if (maxWaveDirty) writeMaxWaveCheckpoint();
+
+    const std::string base = maxWaveBase();
+    std::ifstream in(base + ".bin", std::ios::binary);
+    char magic[8];
+    std::uint32_t dims[2];
+    float savedTime;
+    in.read(magic, sizeof magic);
+    in.read(reinterpret_cast<char*>(dims), sizeof dims);
+    in.read(reinterpret_cast<char*>(&savedTime), sizeof savedTime);
+    D3D11_TEXTURE2D_DESC desc;
+    m_psSimTexture[TEMPT_STATE].get()->GetDesc(&desc);
+    if (!in || std::memcmp(magic, "CELMAX01", 8) ||
+        dims[0] != desc.Width-4 || dims[1] != desc.Height-4 || savedTime != total_time)
+        throw std::runtime_error("Invalid max-wave checkpoint: " + base + ".bin");
+
+    PendingOutput file(base + ".txt");
+    std::ofstream out(file.temp);
+    if (!out) throw std::runtime_error("Cannot open " + file.temp);
+    out << "# i\tj\tmax_w\th_at_max_w\n";
+    std::vector<float> row(2*dims[0]);
+    std::string block;
+    block.reserve(256*1024);
+    for (UINT j = 0; j < dims[1]; ++j) {
+        if (!in.read(reinterpret_cast<char*>(row.data()), row.size()*sizeof(float)))
+            throw std::runtime_error("Truncated max-wave checkpoint: " + base + ".bin");
+        for (UINT i = 0; i < dims[0]; ++i) {
+            char line[96];
+            const int n = std::snprintf(line, sizeof line, "%u\t%u\t%.6g\t%.6g\n",
+                                        i+2, j+2, row[2*i], row[2*i+1]);
+            if (n < 0 || size_t(n) >= sizeof line) throw std::runtime_error("Cannot format max-wave row");
+            block.append(line, n);
+            if (block.size() >= 256*1024) {
+                out.write(block.data(), block.size());
+                block.clear();
+            }
+        }
+    }
+    out.write(block.data(), block.size());
+    out.close();
+    if (!out) throw std::runtime_error("Cannot finish " + file.temp);
+    file.publish();
 }
 
 void ShallowWaterEngine::newTerrainSettings()
@@ -1741,7 +1854,7 @@ void ShallowWaterEngine::timestep()
 	{
 		//// Dumping to file ////
 		if (initSetting.doLog == true && timestep_count % initSetting.logStep == 0){
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(),nx,ny, total_time);
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time);
 			//myfile.close();
 		}
 		timestep_count++;
@@ -1771,6 +1884,10 @@ void ShallowWaterEngine::timestep()
 	}
 	// Swap buffers.
 	sim_idx = 1 - sim_idx;
+    maxWaveDirty = true;
+    if (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000) {
+        writeMaxWaveCheckpoint();
+    }
 }
 void ShallowWaterEngine::afterTimestep()
 {
@@ -3726,6 +3843,9 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   0,
                   0);
 
+    if (initSetting.countOfGauges > 0 && !initSetting.countOfRanges)
+        CreateTexture(device, initSetting.countOfGauges, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT,
+                      true, m_gaugeStaging, 0, 0);
     CreateTexture(device, 1, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT, true, m_cursorStaging, 0, 0);
 
     // Create another staging texture of size (NX/2) * (NY/4) for GetStats

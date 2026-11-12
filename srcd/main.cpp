@@ -96,11 +96,11 @@ namespace {
 		return s == "Cartesian" || s == "cartesian" || s == "CARTESIAN";
 	}
 	
-    void UpdateMousePick(int mx, int my, ShallowWaterEngine &engine)
+    void UpdateMousePick(int mx, int my, ShallowWaterEngine &engine, float &bed)
     {
         float wx, wy, wz, d, u, v;
         if (mx >= 0 && mx < g_width && my >= 0 && my < g_height
-        && engine.mousePick(mx, my, wx, wy, wz, d, u, v)) {
+        && engine.mousePick(mx, my, wx, wy, wz, d, u, v, bed)) {
             SetSetting("x", wx);
             SetSetting("y", wy);
             SetSetting("z", wz);
@@ -110,7 +110,7 @@ namespace {
 
             const float spd = std::sqrt(u*u + v*v);
             const float c = std::sqrt(GetSetting("gravity") * d);
-            SetSetting("froude", spd / c);
+            SetSetting("froude", c > 0 ? spd / c : 0);
             
         } else {
             SetSetting("x", -1);
@@ -268,6 +268,9 @@ public:
         // (or the window resized...)
         engine.moveCamera(cam_x, cam_y, cam_z, yaw, pitch, g_width, g_height);
 
+        if (!gui_manager.mapCursor(cursorPixel)) cursorPixel = {-1, -1};
+        UpdateMousePick(cursorPixel.x, cursorPixel.y, engine, cursorBed);
+
         // do left mouse interaction
         if (left_mouse_down) {
             const float wy = GetSetting("y");
@@ -279,8 +282,8 @@ public:
         }
     }
 
-    int getMX() const { return mx; }
-    int getMY() const { return my; }
+    POINT cursorPixel = {-1, -1};
+    float cursorBed = 0;
 	void maximizeWindow() {
 		window.maximizeWindow();
 	}
@@ -456,7 +459,6 @@ int real_main()
 				timestep_count = 0;
                 timer_at_zero_timesteps = timer->getMsec();
                 engine->resetTimestep(dt,elapsed_time);
-				UpdateMousePick(listener->getMX(), listener->getMY(), *engine);
             }
             
             gfx_driver->pollEvents();
@@ -505,7 +507,7 @@ int real_main()
                 // draw the landscape & water
                 engine->render(window->getRenderTargetView());
 
-                gui_manager.draw(window->getRenderTargetView(), engine->getTotalTime());
+                gui_manager.draw(window->getRenderTargetView(), engine->getTotalTime(), listener->cursorPixel, listener->cursorBed);
                 if (FAILED(window->getSwapChain()->Present(0, 0)))
                     throw std::runtime_error("Could not present the simulation frame.");
 

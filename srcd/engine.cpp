@@ -1998,7 +1998,10 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 	SetSetting("cfl_number", cfl * current_timestep);
     SetSetting("timestep", current_timestep);
     
-	SetSetting("time_ratio", (total_time - old_virtual_time) / (elapsed_time - old_real_time));
+	if (elapsed_time > old_real_time && total_time >= old_virtual_time)
+        SetSetting("time_ratio", (total_time - old_virtual_time) / (elapsed_time - old_real_time));
+    else if (elapsed_time < old_real_time || total_time < old_virtual_time)
+        SetSetting("time_ratio", 0);
 	SetSetting("virtual time", total_time);
 	SetSetting("elapsed time", elapsed_time);
 	old_virtual_time = total_time;
@@ -3723,6 +3726,8 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   0,
                   0);
 
+    CreateTexture(device, 1, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT, true, m_cursorStaging, 0, 0);
+
     // Create another staging texture of size (NX/2) * (NY/4) for GetStats
     CreateTexture(device,
                   nx/2,
@@ -4977,98 +4982,45 @@ namespace {
 // otherwise, returns false (and corrupts world_xyz).
 
 bool ShallowWaterEngine::mousePick(int mouse_x, int mouse_y,
-                                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v)
+                                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v, float &bed)
 {
 	const float W = GetSetting("valley_width");
 	const float L = GetSetting("valley_length");
 	const int nx = GetIntSetting("mesh_size_x");
 	const int ny = GetIntSetting("mesh_size_y");
 
-    const XMMATRIX translate_camera_pos( 1, 0, 0, camera_x,
-                                         0, 1, 0, camera_y,
-                                         0, 0, 1, camera_z,
-                                         0, 0, 0, 1 );
-    const XMMATRIX rotate_around_z( cos(yaw), sin(yaw), 0, 0,
-                                    -sin(yaw), cos(yaw), 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1 );
-    const XMMATRIX rotate_around_x( 1, 0, 0, 0,
-                                    0, cos(pitch), -sin(pitch), 0,
-                                    0, sin(pitch), cos(pitch), 0,
-                                    0, 0, 0, 1);
-    const XMMATRIX swap_y_and_z( 1, 0, 0, 0,
-                                 0, 0, 1, 0,
-                                 0, 1, 0, 0,
-                                 0, 0, 0, 1 );
+    if (vp_width <= 0 || vp_height <= 0 || W <= 0 || L <= 0 || nx < 2 || ny < 2)
+        return false;
 
-    // transpose because D3D treats position vectors as row vectors for some reason...
-    const XMMATRIX eye_to_world = XMMatrixTranspose(translate_camera_pos * rotate_around_z * 
-        rotate_around_x * swap_y_and_z);
+    // Invert the camera rotation on a direction vector (no translation).
+    // The ray intersects the reference surface at world z = 0.
+    const double eyeX = (2.0 * (mouse_x + 0.5) / vp_width - 1.0) / xpersp;
+    const double eyeUp = (1.0 - 2.0 * (mouse_y + 0.5) / vp_height) / ypersp;
+    const double forward = cos(pitch) - sin(pitch) * eyeUp;
+    const double dz = sin(pitch) + cos(pitch) * eyeUp;
+    if (std::abs(dz) < 1e-12) return false;
+    const double distance = -camera_z / dz;
+    if (distance < near_plane_dist || distance > far_plane_dist) return false;
+    world_x = float(camera_x + distance * (cos(yaw) * eyeX + sin(yaw) * forward));
+    world_y = float(camera_y + distance * (-sin(yaw) * eyeX + cos(yaw) * forward));
+    if (!(world_x >= -W/2 && world_x <= W/2 && world_y >= 0 && world_y <= L))
+        return false;
 
-    const float ndc_x = 2 * (mouse_x + 0.5f) / vp_width - 1;
-    const float ndc_y = -2 * (mouse_y + 0.5f) / vp_height + 1;
-
-    const float stepsize = 1;  // in metres
-	const float maxLookUp = 2.0f * std::max(W, L);  // in metres
-
-    bool found = false;
-    XMFLOAT4 world_pos;
-
-
-    // step along the ray in multiples of stepsize.
-    // this is a bit inefficient, but it works well enough for what we want to use it for...
-
-    // this assumes resetTimestep has previously been called.
-    MapTexture m(*context, *m_psGetStatsStagingTexture4);
-
-    for (float eye_z = 1; eye_z < maxLookUp && !found; eye_z += stepsize) {
-
-        XMFLOAT4 eye_pos( eye_z * ndc_x / xpersp,
-                          eye_z * ndc_y / ypersp,
-                          eye_z,
-                          1 );
-        XMVECTOR eye_pos_vec = XMLoadFloat4(&eye_pos);
-        XMVECTOR world_pos_vec = XMVector4Transform(eye_pos_vec, eye_to_world);
-        XMStoreFloat4(&world_pos, world_pos_vec);
-        
-        // clip to the terrain region
-        if (world_pos.x >= -W/2 && world_pos.x <= W/2 
-        && world_pos.y >= 0 && world_pos.y <= L) {
-
-            // convert world pos to a texture position in the staging texture.
-            const float tex_x = (world_pos.x + W/2) / W;
-            const float tex_y = (world_pos.y) / L;
-            int ix = int(tex_x * (nx/4));
-            int iy = int(tex_y * (ny/4));
-            if (ix<0) ix=0;
-            if (iy<0) iy=0;
-            if (ix>nx/4-1) ix=nx/4-1;
-            if (iy>ny/4-1) iy=ny/4-1;
-
-            // lookup the "h" value at this point
-            const char *row_ptr = reinterpret_cast<const char*>(m.msr.pData) + iy * m.msr.RowPitch;
-            const float *col_ptr = reinterpret_cast<const float*>(row_ptr) + ix * 4;
-            const float avg_h = (*col_ptr) / 16.0f;
-
-            // lookup terrain height at this position
-            const float B = GetTerrainHeight(world_pos.x, world_pos.y);
-            const float w = B + avg_h;
-            
-            if (world_pos.z <= w) {
-                world_x = world_pos.x;
-                world_y = world_pos.y;
-                world_z = w;
-                depth = avg_h;
-
-                u = CalcU(avg_h, col_ptr[2]/16);
-                v = CalcU(avg_h, col_ptr[3]/16);
-                
-                found = true;
-            }
-        }
-    }
-
-    return found;
+    // Two ghost cells precede the physical grid. Read eta and both momenta
+    // from the same nearest solver cell as its cell-centered bed elevation.
+    const UINT ix = 2 + UINT(std::lround((double(world_x) / W + 0.5) * (nx-1)));
+    const UINT iy = 2 + UINT(std::lround(double(world_y) / L * (ny-1)));
+    const D3D11_BOX cell = {ix, iy, 0, ix+1, iy+1, 1};
+    context->CopySubresourceRegion(m_cursorStaging.get(), 0, 0, 0, 0,
+                                   m_psSimTexture[sim_idx].get(), 0, &cell);
+    MapTexture sample(*context, *m_cursorStaging);
+    const float* state = static_cast<const float*>(sample.msr.pData);
+    world_z = state[0];
+    bed = g_bottom[iy * (nx + 4) + ix].BA;
+    depth = std::max(0.0f, world_z - bed);
+    u = CalcU(depth, state[1]);
+    v = CalcU(depth, state[2]);
+    return true;
 }
 
 void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt)

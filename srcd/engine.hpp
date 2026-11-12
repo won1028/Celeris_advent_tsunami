@@ -89,7 +89,7 @@ public:
 
     // mouse picking
     bool mousePick(int mouse_x, int mouse_y,
-                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v);
+                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v, float &bed);
     void applyMouseShader(float world_x, float world_y, float dt);
 
     // get water height (h + B) at the given point
@@ -286,6 +286,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> st_psRHSTextureView;
     Coercri::ComPtrWrapper<ID3D11RenderTargetView> st_psRHSRenderTargetView;
 
+    Coercri::ComPtrWrapper<ID3D11Texture2D> m_cursorStaging;
     // staging textures
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psFullSizeStagingTexture;
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psGetStatsStagingTexture4, m_psGetStatsStagingTexture1;

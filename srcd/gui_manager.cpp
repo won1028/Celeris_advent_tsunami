@@ -37,6 +37,7 @@
 #define NOMINMAX
 #include "gui_manager.hpp"
 #include "settings.hpp"
+#include "terrain_heightfield.hpp"
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
@@ -111,11 +112,22 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
+    // The built-in bitmap font lacks the Greek labels used by the solver UI.
+    static const ImWchar glyphs[] = {0x20, 0xFF, 0x370, 0x3FF, 0};
+    char windowsDir[MAX_PATH] = {};
+    const UINT pathLength = GetWindowsDirectoryA(windowsDir, MAX_PATH);
+    if (pathLength && pathLength < MAX_PATH) {
+        const std::string font = std::string(windowsDir) + "/Fonts/segoeui.ttf";
+        if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES)
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 16.0f, nullptr, glyphs);
+    }
+    ImGui::StyleColorsLight();
     ImGuiStyle& style = ImGui::GetStyle();
     style.FrameRounding = 4;
     style.WindowPadding = ImVec2(14, 12);
-    style.Colors[ImGuiCol_Button] = ImVec4(0.10f, 0.34f, 0.43f, 1);
+    style.Colors[ImGuiCol_WindowBg] = ImVec4(1, 1, 1, 1);
+    style.Colors[ImGuiCol_Text] = ImVec4(0, 0, 0, 1);
+    style.Colors[ImGuiCol_Button] = ImVec4(0.82f, 0.89f, 0.94f, 1);
     bool win32 = ImGui_ImplWin32_Init(hwnd);
     bool dx11 = win32 && ImGui_ImplDX11_Init(device, ctx);
     if (!dx11 || !SetWindowSubclass(hwnd, GuiWindowProc, 1, 0)) {
@@ -134,6 +146,12 @@ GuiManager::~GuiManager()
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+}
+
+bool GuiManager::mapCursor(POINT& pixel) const
+{
+    return GetCursorPos(&pixel) && WindowFromPoint(pixel) == hwnd &&
+           ScreenToClient(hwnd, &pixel) && !capturesMouse();
 }
 
 bool GuiManager::capturesKeyboard() const { return ImGui::GetIO().WantCaptureKeyboard; }
@@ -263,7 +281,7 @@ void DrawControls()
 }
 }
 
-void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime)
+void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime, POINT cursorPixel, float bed)
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -280,11 +298,37 @@ void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime)
         if (ImGui::Button("Show controls")) shown = true;
     } else {
         ImGui::TextWrapped("%s", initSetting.project_name.c_str());
-        ImGui::Text("%s  |  %s  |  %d x %d", initSetting.isBoussinesq ? "Boussinesq" : "NLSW",
-            initSetting.isCartesianGrid ? "Cartesian" : "Spherical", GetIntSetting("mesh_size_x"), GetIntSetting("mesh_size_y"));
-        ImGui::SeparatorText("Propagation");
-        ImGui::Text("Model time %.1f s   |   CFL %.3f", simulationTime, GetSetting("cfl_number"));
-        ImGui::Text("Time step %.4g s   |   %.2fx real time", GetSetting("timestep"), GetSetting("time_ratio"));
+        ImGui::Text("Governing Eq: %s %s", initSetting.isCartesianGrid ? "Cartesian" : "Spherical",
+                    initSetting.isBoussinesq ? "Boussinesq" : "NLSW");
+        const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
+        const double w = GetSetting("valley_width"), l = GetSetting("valley_length");
+        double dx = w / (nx - 1), dy = l / (ny - 1);
+        const char* unit = "m";
+        double west, south, east, north;
+        if (!initSetting.isCartesianGrid && TerrainWorldLonLat(-w/2, 0, west, south) &&
+            TerrainWorldLonLat(w/2, l, east, north)) {
+            dx = std::abs(east - west) / (nx - 1);
+            dy = std::abs(north - south) / (ny - 1);
+            unit = "deg";
+        }
+        ImGui::TextWrapped(u8"Resolution %d X %d | \u0394x %.6g %s | \u0394y %.6g %s", nx, ny, dx, unit, dy, unit);
+        ImGui::SeparatorText("Source and domain");
+        ImGui::TextWrapped("Case: %s", initSetting.initCMLName.c_str());
+        ImGui::TextWrapped("Bathymetry: %s", initSetting.bathymetryFileName.c_str());
+        ImGui::Text("Okada source: %s  |  Faults: %d", initSetting.okada_enabled ? "on" : "off", int(initSetting.okada_faults.size()));
+        if (initSetting.gaussianHump.enabled)
+            ImGui::Text("Gaussian source: %.3g m high, %.3g km diameter",
+                initSetting.gaussianHump.height_m, initSetting.gaussianHump.diameter_m / 1000.0f);
+        ImGui::SeparatorText("Simulation Info");
+        if (initSetting.simulationTime >= 0)
+            ImGui::Text("Simulation time: %.1f s / %.1f s", simulationTime, initSetting.simulationTime);
+        else ImGui::Text("Simulation time: %.1f s / unlimited", simulationTime);
+        const float ratio = GetSetting("time_ratio");
+        ImGui::Text(u8"\u0394t %.4g s | CFL %.3f |", GetSetting("timestep"), GetSetting("cfl_number"));
+        ImGui::SameLine();
+        if (paused) ImGui::TextUnformatted("Paused");
+        else if (std::isfinite(ratio) && ratio > 0) ImGui::Text(u8"%.1f\u00d7 real time", ratio);
+        else ImGui::TextUnformatted("-- real time");
         if (initSetting.simulationTime > 0)
             ImGui::ProgressBar(simulationTime / initSetting.simulationTime, ImVec2(-1,0));
         if (ImGui::Button(paused ? "Resume" : "Pause")) switchPause();
@@ -293,19 +337,17 @@ void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime)
         ImGui::SameLine();
         if (ImGui::Button("Hide controls")) shown = false;
         if (ImGui::BeginTabBar("simulation")) {
-            if (ImGui::BeginTabItem("Case")) {
-                ImGui::SeparatorText("Source and domain");
-                ImGui::TextWrapped("Case: %s", initSetting.initCMLName.c_str());
-                ImGui::TextWrapped("Bathymetry: %s", initSetting.bathymetryFileName.c_str());
-                ImGui::Text("Okada source: %s  |  Faults: %d", initSetting.okada_enabled ? "on" : "off", int(initSetting.okada_faults.size()));
-                if (initSetting.gaussianHump.enabled)
-                    ImGui::Text("Gaussian source: %.3g m high, %.3g km diameter",
-                        initSetting.gaussianHump.height_m, initSetting.gaussianHump.diameter_m / 1000.0f);
-                ImGui::SeparatorText("Cursor");
+            if (ImGui::BeginTabItem("Cursor")) {
                 if (GetSetting("depth") >= 0) {
-                    ImGui::Text("Depth %.3f m   |   Surface %.3f m", GetSetting("depth"), GetSetting("z"));
-                    ImGui::Text("u %.3f m/s   |   v %.3f m/s", GetSetting("u"), GetSetting("v"));
-                } else ImGui::TextDisabled("Move the cursor over the simulation.");
+                    const float x = GetSetting("x"), y = GetSetting("y");
+                    double lon, lat;
+                    if (TerrainWorldLonLat(x, y, lon, lat))
+                        ImGui::Text(u8"\u03c8 %.5f deg | \u03c6 %.5f deg", lon, lat);
+                    else ImGui::Text("x %.2f m | y %.2f m", x, y);
+                    ImGui::Text(u8"\u03b7 %.4f m | h %.4f m | B %.4f m",
+                                GetSetting("z"), GetSetting("depth"), bed);
+                    ImGui::Text("u %.4f m/s | v %.4f m/s", GetSetting("u"), GetSetting("v"));
+                } else ImGui::TextDisabled("Move the cursor over the simulation domain.");
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Gauges")) { DrawGauges(); ImGui::EndTabItem(); }
@@ -320,6 +362,11 @@ void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime)
         }
     }
     ImGui::End();
+    if (GetSetting("depth") >= 0 && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
+        // This pixel's ray hit the model domain at eta = 0.
+        const ImVec2 center(cursorPixel.x + 0.5f, cursorPixel.y + 0.5f);
+        ImGui::GetBackgroundDrawList()->AddCircle(center, 6.0f, IM_COL32(0,0,0,255), 24, 2.0f);
+    }
     ImGui::Render();
     context->OMSetRenderTargets(1, &target, nullptr);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

@@ -70,8 +70,7 @@ functions (graphics, sounds and so on).
 control panel. Popup control opens it in a separate desktop window.
 Attach control or the popup close button returns it to the simulation window.
 Gauges shows the stations on the map at sea level. Hover a dot to identify
-its row, or click a column heading to sort. Visualization edits graphics
-settings. Output requests bathymetry and inundation exports. Press P to pause/resume.
+its row, or click a column heading to sort. Visual Options edits the unlit terrain and water display. Output requests bathymetry and inundation exports. Press P to pause/resume.
 The historical Guichan sources are excluded from this build.
 
 3) Celeris-- This is the main project. Briefly, the main files are as follows:

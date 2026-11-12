@@ -185,7 +185,6 @@ struct VS_INPUT {
 struct TERRAIN_PS_INPUT {
     float B : BOTTOM_HEIGHT;
 	float4 pos : SV_POSITION;      // clip space
-    float3 normal : NORMAL;        // world space
     float2 tex_coord : TEXCOORD;
 	float4 auxiliary : INUNDATED;
 };
@@ -193,15 +192,11 @@ struct TERRAIN_PS_INPUT {
 struct WATER_PS_INPUT {
     float4 pos : SV_POSITION;      // clip space
     float2 tex_coord : TEXCOORD;
-    float3 normal : NORMAL;        // world space
-    float3 eye : CAMERA_DIRECTION; // world space
     float water_depth : WATER_DEPTH;   // water depth (h) as float
 	float eta : SURFACE_ELEVATION;   // water depth (h) as float
 	float u : U_VELOCITY;   // u velocity
 	float v : V_VELOCITY;   // v velocity
 	float vorticity : VORTICITY;
-    float2 world_pos : WORLD_XY_POS;   // world space
-    float3 terrain_normal : TERRAIN_NORMAL;
 	float B : BOTTOM_HEIGHT;
 	float4 auxiliary : AUXILIARY;
 	float hc : SCALAR; // SOON
@@ -212,15 +207,6 @@ struct SKYBOX_PS_INPUT {
     float4 pos : SV_POSITION;
     float3 tex : TEXCOORD;
 };
-
-
-// lighting function for terrain.
-
-float3 TerrainColour(float3 tex_colour, float3 terrain_normal)
-{
-    float light = saturate(dot(light_dir, terrain_normal)) + ambient;
-    return light * tex_colour;
-}
 
 
 // Vertex Shader for Terrain
@@ -242,8 +228,6 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
     const float4 pos_in = float4( input.pos.x, input.pos.y, zScale * tex_value.r, 1 );
     output.pos = mul( tex_to_clip, pos_in );
 
-    const float3 norm = float3(-tex_value.g, -tex_value.b, 1.0f);
-    output.normal = normalize(norm);
 
     // texture coords.
     // TODO: the tex coords might be better input in the vertex buffer rather than calculated here.
@@ -281,8 +265,7 @@ float4 TerrainPixelShader( TERRAIN_PS_INPUT input ) : SV_Target
 		tex_colour += (1-txGrid.Sample( samLinear, input.tex_coord ).rgb);
 	}
 
-    // Lighting calculation
-    return float4(TerrainColour(tex_colour, input.normal), 1);
+    return float4(tex_colour, 1);
 }
 
 
@@ -303,7 +286,6 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 	output.B = B;
 	output.auxiliary = float4(txAuxiliary1.Load(idx).r, txAuxiliary1.Load(idx).g, txAuxiliary1.Load(idx).b, txAuxiliary1.Load(idx).a);
 
-    const float3 ground_normal = normalize(float3(-ground_tex.g, -ground_tex.b, 1));
     
     // lookup the water level
     float3 w =  txWater.Load(idx).rgb;
@@ -360,73 +342,17 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 	
 	output.tex_coord = terrain_tex_scale * float2(input.pos.x - 2, input.pos.y - 2);
 
-    // now compute the normal
-    output.normal = txNormal.Load(idx).rgb;
-
-    // now compute the eye vector (from vertex towards camera)
-    output.eye = normalize(eye_mult * pos_in.xyz + eye_trans);
-    
-    // send the world pos (xy) through, for refraction calculations
-    output.world_pos = world_mult_ie_dx_dy * pos_in.xy + world_trans;
-
-    output.terrain_normal = ground_normal;
-    
     return output;
 }
 
 
 
-// simplified gamma correction.
-
-float3 ToLinear(float3 srgb)
-{
-    return pow(abs(srgb), 2.2f);
-}
-
-float3 FromLinear(float3 lin)
-{
-    return pow(abs(lin), 1.0f / 2.2f);
-}
-
-
-float pseudoRandom( float2 p )
-{
-  // We need irrationals for pseudo randomness.
-  // Most (all?) known transcendental numbers will (generally) work.
-  const float2 r = float2(
-    23.1406926327792690,  // e^pi (Gelfond's constant)
-     2.6651441426902251); // 2^sqrt(2) (Gelfond–Schneider constant)
-  return frac( abs(cos( ( 123456789. % 1e-7 + 256. * dot(p,r) ) ) ) );  
-}
-   
-
 // Pixel Shader for Water
 
 float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 {
-    // approximate Fresnel factor
-	float3 normal_vec = input.normal;
-/*	
-	if (is_dissipation_threshold_on){
-		int2 tempCoord = int2(input.tex_coord.x, input.tex_coord.y);
-		float2 randomSeed = txGrass.Sample(samLinear, tempCoord).rg;
-		normal_vec *= (0.5f + (pseudoRandom (float2(randomSeed)) * input.auxiliary.a)* 0.5f);
-	//		normal_vec = normalize(normal_vec);
-	}
-*/
-    // (this is the percentage that reflects, as opposed to transmits)
-    float fresnel = (1-fresnel_coeff) + fresnel_coeff * pow(max(0, 1 - dot(input.eye, normal_vec)), fresnel_exponent);
-	
-	// this avoids jittering of water graphics artifact on land.
-	if (input.water_depth < min(1e-10, sqrt_sqrt_epsilon)) {
-		fresnel = 0;
-	}
-    // reflected light
-    float3 reflection_dir = reflect(-input.eye, normal_vec);
-    float3 reflect_col; 
-	if (water_shading == 0){
-		reflect_col = txSkybox.Sample(samLinear, reflection_dir).rgb;
-	} else {
+    float3 surface = deep_col;
+    if (water_shading != 0) {
 		float colormap_u = 0; //  this u is the u from texture coordinate not velocity (u,v).
 		if (water_shading == 1){ // eta
 			colormap_u = (input.eta - water_colormap_min) / (water_colormap_max - water_colormap_min);
@@ -445,77 +371,14 @@ float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 			colormap_u = (input.cc - water_colormap_min) / (water_colormap_max - water_colormap_min); // SOON
 		}
 
-		reflect_col = txColormap.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;   
-		if(isGridOn){
-			reflect_col += (1 - txGrid.Sample(samLinear, input.tex_coord).rgb);
-		}
-	}
-
-	// to visualize breaking
-	/*if (is_dissipation_threshold_on && input.auxiliary.b > dissipation_threshold){
-		reflect_col = float3(1,1,1);
-	}*/
-	if (is_dissipation_threshold_on){
-		float greyScale = input.auxiliary.a ;
-		reflect_col += float3(greyScale, greyScale, greyScale);
-	}
-    //specular
-    reflect_col += specular_intensity * pow(max(0,dot(reflection_dir, light_dir)), specular_exponent);
-
-    // refracted light
-    float3 refract_col;
-    float attenuation_factor;
-    float3 refract_dir = refract( -input.eye, normal_vec, 1.0f / refractive_index);
-
-    if (refract_dir.z > 0) {
-        // refracted ray goes up into the sky
-        // (this can only happen with slanted water surfaces)
-        // note: we have no way of knowing the distance through the water that the
-        // ray has travelled, so we just hard code the attenuation
-        refract_col = txSkybox.Sample(samLinear, refract_dir).rgb;
-        attenuation_factor = 0.8f;
-        
-    } else {
-        // refracted ray hits the grass
-        float dist = -input.water_depth / refract_dir.z;
-        float2 base_pos = input.world_pos.xy + dist * refract_dir.xy;
-        float2 refract_tex_coord = world_to_grass_tex * base_pos + grass_tex_of_origin;
-        if (terrain_shading == 0){
-			refract_col = txGrass.Sample(samLinear, refract_tex_coord).rgb;
-		} else {
-			const float temp_B = input.B;
-			float colormap_u = 0;
-			if (temp_B <= 0){
-				colormap_u = 0.5 * (input.B - terrain_colormap_min) / (0.0001f - terrain_colormap_min);  
-			} else {
-				colormap_u = 0.5 + 0.5 * (input.B - 0) / (terrain_colormap_max - (-0.0001));  
-			}
-			refract_col = txGrass.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;   
-		}
-		
-		if(isGridOn){
-			refract_col += (1 - txGrid.Sample(samLinear, refract_tex_coord).rgb);
-		}
-
-		refract_col = TerrainColour(refract_col, input.terrain_normal);  // apply terrain lighting (approximation)
-        attenuation_factor = (1-attenuation_1) * exp(-attenuation_2 * dist);
+		surface = txColormap.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;
     }
-	if (is_dissipation_threshold_on){
-		float greyScale = input.auxiliary.a ;
-		refract_col += float3(greyScale, greyScale, greyScale);
-	}
-  
-    // combine reflection & refraction
-    float3 result = FromLinear(lerp(lerp(ToLinear(deep_col),
-                                         ToLinear(refract_col),
-                                         attenuation_factor),
-                                    ToLinear(reflect_col),
-                                    fresnel));
-    
-	
-    return float4(result, 1);
+    if (isGridOn)
+        surface += 1 - txGrid.Sample(samLinear, input.tex_coord).rgb;
+    if (is_dissipation_threshold_on)
+        surface += input.auxiliary.a;
+    return float4(surface, 1);
 }
-
 
 // Skybox shaders
 

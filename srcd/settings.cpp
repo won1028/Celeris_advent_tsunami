@@ -241,12 +241,12 @@ Setting g_settings[] =
         // GRAPHICS TAB
 
         { "graphics", "", S_NEW_TAB },
-		{ "Vertical_Scale", "", S_SLIDER, R_NONE, 1, 100 },
 		{""},
 		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, 0, 4, 0 },		
 		{ "Shading Variable", "", S_WATER_SURFACE_SHADING_VARIABLE, R_NONE, 0, 3, 0 },		
 		{ "Colormap Max", "", S_SLIDER, R_NONE, -1, 1 },
 		{ "Colormap Min", "", S_SLIDER, R_NONE, -1, 1 },
+		{ "Vertical_Scale", "", S_SLIDER, R_NONE, 1, 100 },
 		{""},
 		{ "Terrain Texture", "", S_TERRAIN_TEXTURE, R_NONE, 0, 4, 0 },
 		{ "Colormap Max ", "", S_SLIDER, R_NONE, -1, 1 },

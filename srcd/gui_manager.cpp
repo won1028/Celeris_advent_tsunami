@@ -127,8 +127,13 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
     if (pathLength && pathLength < MAX_PATH) {
         const std::string font = std::string(windowsDir) + "/Fonts/segoeui.ttf";
         if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES &&
-            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 16.0f, nullptr, glyphs))
-            titleFont = ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 32.0f, nullptr, glyphs);
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 24.0f, nullptr, glyphs))
+            titleFont = ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 48.0f, nullptr, glyphs);
+    }
+    if (ImGui::GetIO().Fonts->Fonts.empty()) {
+        ImFontConfig fallback;
+        fallback.SizePixels = 19.5f; // 1.5 times the built-in 13 px font
+        ImGui::GetIO().Fonts->AddFontDefault(&fallback);
     }
     ImGui::StyleColorsLight();
     ImGuiStyle& style = ImGui::GetStyle();
@@ -323,7 +328,7 @@ void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
     while (clipper.Step()) for (int k = clipper.DisplayStart; k < clipper.DisplayEnd; ++k) {
         const Station& row = rows[k];
         ImGui::TableNextRow();
-        if (row.id == hover) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(222,160,30,255));
+        if (row.id == hover) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(249,248,113,255));
         ImGui::TableSetColumnIndex(0); ImGui::Text("G%d", row.id+1);
         if (row.id == hover && !ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);
         ImGui::TableSetColumnIndex(1); ImGui::Text(geo ? "%.5f" : "%.0f", row.x);
@@ -369,25 +374,45 @@ void DrawSetting(Setting& s)
         }
         break;
     }
-    case S_WATER_SURFACE_SHADING: choices = "Photorealistic\0Parula\0Jet\0Zebra\0Custom\0"; break;
+    case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Parula\0Jet\0Zebra\0Custom\0"; break;
     case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0Scalar\0"; break;
     case S_TERRAIN_TEXTURE: choices = "Sand\0Grass\0Concrete\0Tiles 1\0Tiles 2\0Tiles 3\0Colormap\0Contours\0Custom\0"; break;
     case S_SKYBOX_TEXTURE: choices = "Thick clouds\0Clouds\0Ocean\0Sunset\0Desert\0Dark\0Light\0"; break;
     default: ImGui::TextUnformatted(s.name); break;
     }
-    if (choices && ImGui::Combo(s.name, &index, choices)) { s.value = index; changed = true; }
+    if (choices && ImGui::BeginTable("choice-row", 2)) {
+        ImGui::TableSetupColumn("Option", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Selection", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding();
+        ImGui::TextWrapped("%s", s.name);
+        ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-1);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_BLACK);
+        if (ImGui::Combo("##choice", &index, choices)) { s.value = index; changed = true; }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        ImGui::EndTable();
+    }
     if (changed) g_reset_type = std::max(g_reset_type, s.reset_type);
     ImGui::PopID();
 }
 
-void DrawVisualization()
+void DrawVisualOptions()
 {
     bool graphics = false;
     for (Setting* s = g_settings; s->name; ++s) {
         if (s->type == S_NEW_TAB) {
             if (graphics) break;
             graphics = std::strcmp(s->name, "graphics") == 0;
-        } else if (graphics) DrawSetting(*s);
+        } else if (graphics) {
+            // The unlit renderer has no light or optical material controls.
+            if (!std::strcmp(s->name, "sun_alt") || !std::strcmp(s->name, "sun_az") ||
+                !std::strcmp(s->name, "ambient") || !std::strcmp(s->name, "fresnel_coeff") ||
+                !std::strcmp(s->name, "refractive_index") || !std::strcmp(s->name, "attenuation_1") ||
+                !std::strcmp(s->name, "attenuation_2")) continue;
+            DrawSetting(*s);
+        }
     }
 }
 }
@@ -437,16 +462,35 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
                 initSetting.gaussianHump.height_m, initSetting.gaussianHump.diameter_m / 1000.0f);
     }
     if (ImGui::CollapsingHeader("Cursor", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (GetSetting("depth") >= 0) {
+        ImGui::TextWrapped("Move the cursor over the simulation domain.");
+        if (ImGui::BeginTable("cursor-values", 2, ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("Quantity", ImGuiTableColumnFlags_WidthStretch, 1.55f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.f);
+            const bool hit = GetSetting("depth") >= 0 && cursorPixel.x >= 0;
+            auto row = [](const char* label, bool valid, double value, const char* format) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); ImGui::TextWrapped("%s", label);
+                ImGui::TableSetColumnIndex(1);
+                if (valid) ImGui::Text(format, value);
+                else ImGui::TextUnformatted("-");
+            };
             const float x = GetSetting("x"), y = GetSetting("y");
-            double lon, lat;
-            if (TerrainWorldLonLat(x, y, lon, lat))
-                ImGui::Text(u8"\u03c8 %.5f deg | \u03c6 %.5f deg", lon, lat);
-            else ImGui::Text("x %.2f m | y %.2f m", x, y);
-            ImGui::Text(u8"\u03b7 %.4f m | h %.4f m | B %.4f m",
-                        GetSetting("z"), GetSetting("depth"), bed);
-            ImGui::Text("u %.4f m/s | v %.4f m/s", GetSetting("u"), GetSetting("v"));
-        } else ImGui::TextDisabled("Move the cursor over the simulation domain.");
+            if (TerrainGeo()) {
+                double lon = 0, lat = 0;
+                const bool geoHit = hit && TerrainWorldLonLat(x, y, lon, lat);
+                row(u8"Longitude (\u03c8)", geoHit, lon, "%.5f deg");
+                row(u8"Latitude (\u03c6)", geoHit, lat, "%.5f deg");
+            } else {
+                row("X coordinate (x)", hit, x, "%.2f m");
+                row("Y coordinate (y)", hit, y, "%.2f m");
+            }
+            row(u8"Surface elevation (\u03b7)", hit, GetSetting("z") - initSetting.stillWaterElevation, "%.4f m");
+            row("Water depth (h)", hit, GetSetting("depth"), "%.4f m");
+            row("Bed elevation (B)", hit, bed, "%.4f m");
+            row("X velocity (u)", hit, GetSetting("u"), "%.4f m/s");
+            row("Y velocity (v)", hit, GetSetting("v"), "%.4f m/s");
+            ImGui::EndTable();
+        }
     }
     if (ImGui::CollapsingHeader("Simulation Info", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (initSetting.simulationTime >= 0)
@@ -458,19 +502,28 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
         if (paused) ImGui::TextUnformatted("Paused");
         else if (std::isfinite(ratio) && ratio > 0) ImGui::Text(u8"%.1f\u00d7 real time", ratio);
         else ImGui::TextUnformatted("-- real time");
-        if (initSetting.simulationTime > 0)
+        if (initSetting.simulationTime > 0) {
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(169,219,255,255));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(222,160,30,255));
             ImGui::ProgressBar(simulationTime / initSetting.simulationTime, ImVec2(-1,0));
+            ImGui::PopStyleColor(2);
+        }
     }
+    auto fitNextButton = [](const char* label) {
+        const float needed = ImGui::CalcTextSize(label).x + 2*ImGui::GetStyle().FramePadding.x;
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + needed <=
+            ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+    };
     if (ImGui::Button(paused ? "Resume" : "Pause")) switchPause();
-    ImGui::SameLine();
+    fitNextButton("Reset run");
     if (ImGui::Button("Reset run")) { initSetting.rereadBathy = true; g_reset_type = R_MESH; }
-    ImGui::SameLine();
+    fitNextButton(popup ? "Attach control" : "Popup control");
     if (ImGui::Button(popup ? "Attach control" : "Popup control")) switchHost = true;
-    ImGui::SameLine();
+    fitNextButton(fixedView ? "Return" : "Fixed view");
     if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
     if (ImGui::BeginTabBar("simulation")) {
         if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Visualization")) { DrawVisualization(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Visual Options")) { DrawVisualOptions(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Output")) {
             ImGui::TextWrapped("Log path: %s", initSetting.logPath.c_str());
             if (ImGui::Button("Save bathymetry")) initSetting.saveBathymetry = true;

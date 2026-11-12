@@ -473,7 +473,8 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
             dy = std::abs(north - south) / (ny - 1);
             unit = "deg";
         }
-        ImGui::TextWrapped(u8"Resolution %d X %d | \u0394x %.6g %s | \u0394y %.6g %s", nx, ny, dx, unit, dy, unit);
+        ImGui::TextWrapped(u8"Resolution %d X %d | \u0394x %.6g %s | \u0394y %.6g %s | \u0394t %.4g s",
+                           nx, ny, dx, unit, dy, unit, GetSetting("timestep"));
         ImGui::Text("Okada source: %s  |  Faults: %d", initSetting.okada_enabled ? "on" : "off", int(initSetting.okada_faults.size()));
         if (initSetting.gaussianHump.enabled)
             ImGui::Text("Gaussian source: %.3g m high, %.3g km diameter",
@@ -484,7 +485,7 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
             ImGui::Text("Simulation time: %.1f s / %.1f s", simulationTime, initSetting.simulationTime);
         else ImGui::Text("Simulation time: %.1f s / unlimited", simulationTime);
         const float ratio = GetSetting("time_ratio");
-        ImGui::Text(u8"\u0394t %.4g s | CFL %.3f |", GetSetting("timestep"), GetSetting("cfl_number"));
+        ImGui::Text("FPS %.1f | CFL %.3f |", io.Framerate, GetSetting("cfl_number"));
         ImGui::SameLine();
         if (paused) ImGui::TextUnformatted("Paused");
         else if (std::isfinite(ratio) && ratio > 0) ImGui::Text(u8"%.1f\u00d7 real time", ratio);
@@ -544,8 +545,8 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
     fitNextButton(fixedView ? "Return" : "Fixed view");
     if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
     if (ImGui::BeginTabBar("simulation")) {
-        if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Visual Options")) { DrawVisualOptions(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Output")) {
             ImGui::TextWrapped("Log path: %s", initSetting.logPath.c_str());
             if (ImGui::Button("Save bathymetry")) initSetting.saveBathymetry = true;

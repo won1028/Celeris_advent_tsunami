@@ -14,20 +14,40 @@ Contacts for Stephen Thompson:
         stephen [at] solarflare [.] org [.] uk
 
 
-Compiling
-=========
+Building on Windows (x64 Release)
+=================================
 
-From the repository root in a Windows PowerShell or VS Code terminal:
+Install Visual Studio Build Tools with MSBuild, the MSVC v143 x64/x86 C++
+build tools and a Windows SDK. An existing Visual Studio installation with
+these components also works. The Visual Studio IDE and VS Code are optional.
+
+Install the DirectX SDK (June 2010) and set DXSDK_DIR to its installation
+directory. For Boost, set BOOST_ROOT to the directory containing
+boost/version.hpp. The script also checks C:\Boost\boost_1_88_0 and C:\Boost
+automatically. To build by double-clicking, make sure File Explorer can see
+these environment variables (for example, set them as user variables).
+
+In File Explorer, open the build folder and double-click build.cmd.
+To keep build messages visible, run the same script in PowerShell from
+the repository root:
 
     .\build\build.cmd
-    .\Celeris.exe
 
-The script builds Release x64 with MSBuild, the v143 C++ toolset and a
-Windows SDK. DXSDK_DIR must point to the legacy DirectX SDK (June 2010).
-For Boost, set BOOST_ROOT to the directory containing boost/version.hpp.
-The script also checks C:\Boost\boost_1_88_0 and C:\Boost automatically.
-Keep shaders/ and graphics/ next to the executable. The library/ sources
-are compiled as part of the build. Intermediate output is under build/out/.
+The script compiles the sources in srcd/ and library/, writes intermediate
+files to build/out/ and places Celeris.exe in the repository root.
+
+
+Running a prebuilt executable
+=============================
+
+A PC running a prebuilt Celeris.exe does not need MSBuild, the compiler,
+Boost headers or either SDK. Copy shaders/ and graphics/ alongside
+Celeris.exe, preserving their contents. Double-click Celeris.exe and open
+your simulation case. From PowerShell, you can also run .\Celeris.exe.
+
+On a new PC, install the Microsoft Visual C++ v14 x64 Redistributable if
+the Visual C++ runtime is missing. If Windows reports D3DX11_43.dll is
+missing, install the legacy DirectX End-User Runtimes (June 2010).
 
 
 Roadmap

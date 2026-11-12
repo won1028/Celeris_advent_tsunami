@@ -41,7 +41,8 @@
 
 #include "coercri/dx11/gfx/dx11_gfx_driver.hpp"
 #include "coercri/dx11/gfx/dx11_window.hpp"
-#include "coercri/gfx/gfx_context.hpp"
+#include <stdexcept>
+#include <sstream>
 #include "coercri/gfx/window_listener.hpp"
 #include "coercri/timer/generic_timer.hpp"
 
@@ -146,6 +147,7 @@ public:
 
     void onRawKey(bool pressed, Coercri::RawKey rk)
     {
+        if (pressed && gui_manager.capturesKeyboard()) return;
         switch (rk) {
         case Coercri::RK_W: fwd = pressed; break;
         case Coercri::RK_S: bwd = pressed; break;
@@ -153,13 +155,14 @@ public:
         case Coercri::RK_D: right = pressed; break;
         case Coercri::RK_PAGE_UP: up = pressed; break;
         case Coercri::RK_PAGE_DOWN: down = pressed; break;
-		case Coercri::RK_P: gui_manager.switchPause(); break;
+		case Coercri::RK_P: if (pressed) gui_manager.switchPause(); break;
         case Coercri::RK_LEFT_SHIFT: case Coercri::RK_RIGHT_SHIFT: shift = pressed; break;
         }
     }
 
     void onMouseDown(int x, int y, Coercri::MouseButton mb)
     {
+        if (x >= g_width || gui_manager.capturesMouse()) return;
         if (mb == Coercri::MB_RIGHT) {
             mx = x;
             my = y;
@@ -375,7 +378,7 @@ int real_main()
     boost::shared_ptr<Coercri::DX11Window> window = 
         boost::static_pointer_cast<Coercri::DX11Window>(
             gfx_driver->createWindow(g_width + GUI_WIDTH, g_height, true, false, initSetting.project_name + " - Celeris AdventC (Korea Univ.)"));
-    GuiManager gui_manager(window, timer, GUI_WIDTH);
+    GuiManager gui_manager(window->getSwapChain(), gfx_driver->getDevice(), gfx_driver->getDeviceContext(), GUI_WIDTH);
 	
     // Create the ShallowWaterEngine
     boost::scoped_ptr<ShallowWaterEngine> engine(
@@ -408,7 +411,6 @@ int real_main()
         }
         
         if (g_resize) {
-            gui_manager.resize();
             g_resize = false;
         }
 		
@@ -458,7 +460,7 @@ int real_main()
             }
             
             gfx_driver->pollEvents();
-            gui_manager.logic();
+            if (g_quit || g_resize) break;
 		
             if (g_reset_type != R_NONE) break;  // don't continue if the settings are out of date
 			
@@ -503,11 +505,9 @@ int real_main()
                 // draw the landscape & water
                 engine->render(window->getRenderTargetView());
 
-                // draw the gui (using coercri 2D routines)
-                {
-                    std::auto_ptr<Coercri::GfxContext> gc = window->createGfxContext();
-					gui_manager.draw(*gc);
-                }
+                gui_manager.draw(window->getRenderTargetView(), engine->getTotalTime());
+                if (FAILED(window->getSwapChain()->Present(0, 0)))
+                    throw std::runtime_error("Could not present the simulation frame.");
 
                 window->cancelInvalidRegion();
             
@@ -1402,3 +1402,4 @@ int CALLBACK WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		return 1;
 	}
 }
+

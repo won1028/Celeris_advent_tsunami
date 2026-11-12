@@ -1,0 +1,7 @@
+/build/*
+!/build/build.cmd
+!/build/msbuild/
+/Celeris.exe
+/Celeris.pdb
+/.vs/
+

@@ -14,13 +14,44 @@ Contacts for Stephen Thompson:
         stephen [at] solarflare [.] org [.] uk
 
 
-Compiling
-=========
+Building on Windows (x64 Release)
+=================================
 
-A Visual Studio 2008 solution file is provided ("Celeris.sln" in
-the "msvc" directory). Compiling should be straightforward, although
-you will need to have the latest DirectX SDK correctly installed on
-your machine.
+Install Visual Studio Build Tools with MSBuild, the MSVC v143 x64/x86 C++
+build tools and a Windows SDK. An existing Visual Studio installation with
+these components also works. The Visual Studio IDE and VS Code are optional.
+
+Install the DirectX SDK (June 2010) and set DXSDK_DIR to its installation
+directory. For Boost, set BOOST_ROOT to the directory containing
+boost/version.hpp. The script also checks C:\Boost\boost_1_88_0 and C:\Boost
+automatically. To build by double-clicking, make sure File Explorer can see
+these environment variables (for example, set them as user variables).
+
+In File Explorer, open the build folder and double-click build.cmd.
+To keep build messages visible, run the same script in PowerShell from
+the repository root:
+
+    .\build\build.cmd
+
+On the imgui branch the first build initializes the pinned Dear ImGui v1.91.9b
+Git submodule in library/imgui. This requires Git and access to GitHub.
+To initialize it manually, run git submodule update --init -- library/imgui.
+
+The script compiles the sources in srcd/ and library/, writes intermediate
+files to build/out/ and places Celeris.exe in the repository root.
+
+
+Running a prebuilt executable
+=============================
+
+A PC running a prebuilt Celeris.exe does not need MSBuild, the compiler,
+Boost headers or either SDK. Copy shaders/ and graphics/ alongside
+Celeris.exe, preserving their contents. Double-click Celeris.exe and open
+your simulation case. From PowerShell, you can also run .\Celeris.exe.
+
+On a new PC, install the Microsoft Visual C++ v14 x64 Redistributable if
+the Visual C++ runtime is missing. If Windows reports D3DX11_43.dll is
+missing, install the legacy DirectX End-User Runtimes (June 2010).
 
 
 Roadmap
@@ -31,8 +62,11 @@ The source consists of three projects:
 1) Coercri -- This is a simple wrapper library around operating system
 functions (graphics, sounds and so on).
 
-2) Guichan -- This is an open source GUI library which was used to
-create the buttons and sliders at the right-hand side of the screen.
+2) Dear ImGui -- The Win32 and DirectX 11 backends render the tsunami
+control panel. Case shows the source and cursor readings. Gauges lists the
+configured logging stations. Controls edits model and display settings.
+Output requests bathymetry and inundation exports. Press P to pause/resume.
+The historical Guichan sources are excluded from this build.
 
 3) Celeris-- This is the main project. Briefly, the main files are as follows:
 
@@ -68,3 +102,4 @@ The four components are:
 
 Each source code file identifies clearly (at the top of the file)
 which licence applies to that file.
+

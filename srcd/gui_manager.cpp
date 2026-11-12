@@ -368,7 +368,11 @@ void DrawSetting(Setting& s)
     case S_LABEL: ImGui::Text("%s: %.5g %s", s.name, s.value, s.unit); break;
     case S_CHECKBOX: {
         bool on = s.value != 0;
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_BLACK);
         if ((changed = ImGui::Checkbox(s.name, &on))) s.value = on;
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
         break;
     }
     case S_SLIDER: {
@@ -503,8 +507,15 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
     }
     if (ImGui::CollapsingHeader("Cursor", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::TextWrapped("Move the cursor over the simulation domain.");
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float longestLabel = ImGui::CalcTextSize(u8"Surface elevation (\u03b7)").x;
+        const float previousWidth = available * (1.55f / 2.55f);
+        const float padding = ImGui::CalcTextSize("  ").x;
+        const float labelWidth = std::min(available * 0.62f,
+            longestLabel + 0.5f * std::max(0.0f, previousWidth - longestLabel - 2 * padding));
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(padding, ImGui::GetStyle().CellPadding.y));
         if (ImGui::BeginTable("cursor-values", 2, ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Quantity", ImGuiTableColumnFlags_WidthStretch, 1.55f);
+            ImGui::TableSetupColumn("Quantity", ImGuiTableColumnFlags_WidthFixed, labelWidth);
             ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.f);
             const bool hit = GetSetting("depth") >= 0 && cursorPixel.x >= 0;
             auto row = [](const char* label, bool valid, double value, const char* format) {
@@ -531,6 +542,7 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
             row("Y velocity (v)", hit, GetSetting("v"), "%.4f m/s");
             ImGui::EndTable();
         }
+        ImGui::PopStyleVar();
     }
     auto fitNextButton = [](const char* label) {
         const float needed = ImGui::CalcTextSize(label).x + 2*ImGui::GetStyle().FramePadding.x;

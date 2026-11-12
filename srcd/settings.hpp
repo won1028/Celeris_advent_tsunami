@@ -430,6 +430,10 @@ struct InitSetting {
 	bool is_there_new_solitary_wave;
 	
 	//Log
+    bool tomlCase = false, fullDomainLog = false, saveMaxWave = true;
+    int fullDomainStep = 100;
+    std::string gaugeOutput, fullDomainOutput, maxWavePrefix;
+    std::vector<std::string> gaugeNames;
 	bool doLog;
 	int logStep;
 	static const int MAX_NUM_RANGE = 100;

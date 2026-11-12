@@ -1,0 +1,65 @@
+# Synthetic demonstration. Paths are relative to this file.
+name = "Small spherical test"
+
+[domain]
+bathymetry_file = "flat.cbf"
+nx = 64
+ny = 64
+width_m = 70132.0
+length_m = 70132.0
+still_water_elevation_m = 0.0
+
+[model]
+type = "NLSW"
+grid = "Spherical"
+timestep_s = 0.5
+simulation_time_s = 60
+friction = "Manning"
+friction_coefficient = 0.02
+
+[gaussian_hump]
+enabled = true
+lon_deg = 135.315
+lat_deg = 35.315
+height_m = 0.1
+diameter_m = 10000
+
+[deform]
+enabled = false
+model = "Okada"
+fault_file = "fault_params.csv"
+
+[boundary.west]
+type = "Sponge"
+width_cells = 6
+[boundary.east]
+type = "Sponge"
+width_cells = 6
+[boundary.north]
+type = "Sponge"
+width_cells = 6
+[boundary.south]
+type = "Sponge"
+width_cells = 6
+
+[gauges]
+enabled = true
+locations_file = "gauge_locations.csv"
+log_step = 10
+output_file = "gauges.txt"
+
+[full_domain]
+enabled = false
+log_step = 100
+output_file = "full_domain.txt"
+
+[max_eta]
+enabled = true
+output_prefix = "max_wave"
+
+[graphics]
+surface_shading = 2
+shading_variable = 0
+surface_auto_colormap = false
+surface_min = -0.1
+surface_max = 0.1

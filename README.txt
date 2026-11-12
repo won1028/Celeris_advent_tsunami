@@ -45,6 +45,56 @@ The script compiles the sources in srcd/ and library/, writes intermediate
 files to build/out/ and places Celeris.exe in the repository root.
 
 
+Case inputs
+===========
+
+Open examples/toml/control.toml in the file dialog for a self-contained
+64 x 64 synthetic test. It includes a flat geographic CBF, a Gaussian
+source, two stations and an optional sample Okada fault. The values illustrate
+the format. Keep the files together. Existing .cml cases still use TinyXML.
+Application graphics defaults still come from graphics/graphics.init.
+
+TOML cases use the vendored C++14 cpptoml v0.1.1 reader (MIT license in
+library/cpptoml/LICENSE). No separate installation is needed. Use UTF-8.
+Relative paths, including outputs, start at the TOML file's directory.
+Create parent directories before running and use separate names for inputs
+and outputs. Existing time series are appended; use a fresh output location
+for an independent run.
+
+* domain: bathymetry_file, nx, ny, width_m and length_m are required.
+  nx and ny are physical mesh dimensions, excluding ghost cells. Width
+  and length are the dimensions in the model plane in metres. The CBF
+  retains its existing format. Geographic stations require a CBF geo header.
+* model: type is NLSW or BSNQ, grid is Spherical or Cartesian. Configure
+  timestep_s, simulation_time_s, epsilon, theta, friction, friction_coefficient,
+  adaptive, correction_steps and timesteps_per_frame as needed.
+* gaussian_hump: enabled, lon_deg, lat_deg, height_m, diameter_m.
+* deform: model = "Okada", enabled and fault_file. An enabled source reads
+  lon_deg,lat_deg,strike_deg,dip_deg,rake_deg,length_m,width_m,depth_m,slip_m.
+* boundary.west/east/south/north: type, sea_level_m, width_cells. SineWave
+  uses amplitude_m, period_s, direction_deg. IrregularWaves and
+  UniformTimeSeries take a file path in the file key.
+* gauges: locations_file has the columns "Gauge Name", "lon", "lat".
+  CSV columns are matched by header, and may be reordered. Quoted names
+  can contain commas or doubled quotes. A record occupies one line.
+  Stations appear on the map even with enabled = false. Each CSV row has
+  its own numeric ID, so duplicate display names remain distinct.
+  enabled, log_step and output_file control time-series recording.
+  TOML gauge output retains the numeric columns and appends the station
+  name as the last tab-separated field. The first column is the zero-based
+  station ID in original CSV order. Column sorting in the GUI changes
+  only the table view.
+* full_domain: enabled, log_step and output_file independently control
+  whole-texture snapshots (including ghost cells, as in CML fullDomain).
+  Both sampled outputs have their own <output_file>.time.txt and
+  <output_file>.time-elapsed.txt axes. log_step counts solver steps.
+* max_eta: enabled controls the rolling binary checkpoint and final text
+  export. output_prefix selects both <prefix>.bin and <prefix>.txt.
+* graphics and camera: see the example for colormap and grid settings.
+  For a manual camera set camera.auto = false and specify x, y, z, pitch,
+  yaw (angles in radians) and fov_deg. Use CML for legacy features without
+  a TOML key, including hot starts, solitary-wave lists and custom log ranges.
+
 Running a prebuilt executable
 =============================
 

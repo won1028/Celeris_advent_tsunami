@@ -666,32 +666,31 @@ namespace {
 		ID3D11Buffer *t_cst_buf = cbuffer;
 	    context->PSSetConstantBuffers(1, 1, &t_cst_buf);
 	}
-	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time)
+	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, bool gaugesDue, bool domainDue)
 	{ // Can get nx and ny using GetTextureSize(...)
-		std::string timeAxisFileName = initSetting.logPath + "/" + initSetting.timeAxisFilename +".txt";
-		std::ofstream timeAxisFile;
-		if (!timeAxisFile.is_open()) {
-			timeAxisFile.open(timeAxisFileName.c_str(), std::ios::out | std::ios::app);
-		}
-		timeAxisFile << total_time << "\n";
-
-		std::string elapsedTimeAxisFileName = initSetting.logPath + "/" + initSetting.timeAxisFilename + "-elapsed.txt";
-		std::ofstream elapsedTimeAxisFile;
-		if (!elapsedTimeAxisFile.is_open()) {
-			elapsedTimeAxisFile.open(elapsedTimeAxisFileName.c_str(), std::ios::out | std::ios::app);
-		}
-		elapsedTimeAxisFile << GetSetting("elapsed time") << "\n";
-
-
-        const bool packed = initSetting.countOfRanges == 0;
-        const int count = initSetting.countOfGauges;
+        auto writeTimes = [total_time](const std::string& prefix) {
+            std::ofstream model(prefix + ".txt", std::ios::app);
+            std::ofstream wall(prefix + "-elapsed.txt", std::ios::app);
+            if (!(model << total_time << "\n") || !(wall << GetSetting("elapsed time") << "\n"))
+                throw std::runtime_error("Cannot write time axis: " + prefix);
+        };
+        const bool toml = initSetting.tomlCase;
+        if (toml) {
+            if (gaugesDue) writeTimes(initSetting.gaugeOutput + ".time");
+            if (domainDue) writeTimes(initSetting.fullDomainOutput + ".time");
+        } else writeTimes(initSetting.logPath + "/" + initSetting.timeAxisFilename);
+        Range fullDomain(initSetting.fullDomainOutput, Point(0,0), Point(nx+3,ny+3));
+        const Range* ranges = toml ? &fullDomain : initSetting.logRange;
+        const int rangeCount = toml ? int(domainDue) : initSetting.countOfRanges;
+        const bool packed = rangeCount == 0;
+        const int count = gaugesDue ? initSetting.countOfGauges : 0;
         if (!count && packed) return;
 
         // Range rectangles keep their original coordinates in the full staging
         // texture. Gauge-only logs pack one RGBA texel per gauge into one row.
         bool copiedDomain = false;
-        for (int r = 0; r < initSetting.countOfRanges; ++r) {
-            const Range& range = initSetting.logRange[r];
+        for (int r = 0; r < rangeCount; ++r) {
+            const Range& range = ranges[r];
             if (range.bottomLeft.x < 0 || range.bottomLeft.y < 0 ||
                 range.topRight.x >= nx+4 || range.topRight.y >= ny+4 ||
                 range.topRight.x < range.bottomLeft.x || range.topRight.y < range.bottomLeft.y)
@@ -717,14 +716,15 @@ namespace {
         }
         MapTexture m(*context, *target);
 
-		for (int r = 0; r < initSetting.countOfRanges; ++r){
-			std::string fileName = initSetting.logPath + "/" + initSetting.logRange[r].name +".txt";	
+		for (int r = 0; r < rangeCount; ++r){
+			std::string fileName = toml ? initSetting.fullDomainOutput : initSetting.logPath + "/" + ranges[r].name +".txt";	
 			std::ofstream myfile;
 			if (!myfile.is_open()){
 				myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
 			}
-			for (int j = initSetting.logRange[r].bottomLeft.y; j <= initSetting.logRange[r].topRight.y; ++j) {
-				for (int i = initSetting.logRange[r].bottomLeft.x; i <= initSetting.logRange[r].topRight.x; ++i) {
+			if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
+			for (int j = ranges[r].bottomLeft.y; j <= ranges[r].topRight.y; ++j) {
+				for (int i = ranges[r].bottomLeft.x; i <= ranges[r].topRight.x; ++i) {
 						const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
 						const float *p = reinterpret_cast<const float*>(q) + i * 4;
 						myfile << i << "\t" << j << "\t" << p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3] << "\n";
@@ -732,12 +732,14 @@ namespace {
 			}
 		}
 		
-		std::string fileName = initSetting.logPath + "/" + initSetting.gaugesFilename +".txt";	
+		if (!gaugesDue) return;
+		std::string fileName = toml ? initSetting.gaugeOutput : initSetting.logPath + "/" + initSetting.gaugesFilename +".txt";	
 		std::ofstream myfile;
 		if (!myfile.is_open()){
 			myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
 		}
-		for (int g = 0; g < initSetting.countOfGauges; ++g){
+		if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
+		for (int g = 0; g < count; ++g){
 			int j = initSetting.logGauges[g].x;
 			int i = initSetting.logGauges[g].y;
             const char* q = static_cast<const char*>(m.msr.pData) + (packed ? 0 : size_t(j) * m.msr.RowPitch);
@@ -751,14 +753,16 @@ namespace {
 				myfile << g << "\t"
 					<< lon_deg << "\t" << lat_deg << "\t"
 					<< i << "\t" << j << "\t"
-					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3] << "\n";
+					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3];
 			}
 			else {
 				myfile << g << "\t"
 					<< -999.0 << "\t" << -999.0 << "\t"
 					<< i << "\t" << j << "\t"
-					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3] << "\n";
+					<< p[0] << "\t" << p[1] << "\t" << p[2] << "\t" << p[3];
 			}
+            if (toml) myfile << "\t" << initSetting.gaugeNames[g];
+            myfile << "\n";
 		}
 	}
 
@@ -986,6 +990,7 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 namespace {
 std::string maxWaveBase()
 {
+    if (initSetting.tomlCase) return initSetting.maxWavePrefix;
     if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
         return initSetting.logPath + "/max_wave";
     const std::string& path = initSetting.initCMLName;
@@ -1883,8 +1888,10 @@ void ShallowWaterEngine::timestep()
 	if (timeScheme == predictor || timeScheme == predictor_adaptive || timeScheme == euler)
 	{
 		//// Dumping to file ////
-		if (initSetting.doLog == true && timestep_count % initSetting.logStep == 0){
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time);
+		const bool gaugesDue = initSetting.doLog && timestep_count % initSetting.logStep == 0;
+        const bool domainDue = initSetting.fullDomainLog && timestep_count % initSetting.fullDomainStep == 0;
+        if (gaugesDue || domainDue) {
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time, gaugesDue, domainDue);
 			//myfile.close();
 		}
 		timestep_count++;
@@ -1914,8 +1921,8 @@ void ShallowWaterEngine::timestep()
 	}
 	// Swap buffers.
 	sim_idx = 1 - sim_idx;
-    maxWaveDirty = true;
-    if (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000) {
+    maxWaveDirty = initSetting.saveMaxWave;
+    if (maxWaveDirty && (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000)) {
         writeMaxWaveCheckpoint();
     }
 }

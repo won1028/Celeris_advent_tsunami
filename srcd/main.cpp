@@ -37,6 +37,7 @@
 #include "engine.hpp"
 #include "gui_manager.hpp"
 #include "settings.hpp"
+#include "toml_case.hpp"
 #include "terrain_heightfield.hpp"
 
 #include "coercri/dx11/gfx/dx11_gfx_driver.hpp"
@@ -323,6 +324,26 @@ void update_geo_gauges_to_grid_indices() // jewon log
 	if (!initSetting.gaugesAreGeo) return;
 	if (initSetting.countOfGauges <= 0) return;
 
+    if (initSetting.tomlCase) {
+        const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
+        double west, south, east, north;
+        if (!TerrainGetCellLonLat(2,2,west,south) || !TerrainGetCellLonLat(nx+1,ny+1,east,north) ||
+            east == west || north == south)
+            throw std::runtime_error("Geographic gauges require a georeferenced CBF: " + initSetting.bathymetryFileName);
+        for (int g=0; g<initSetting.countOfGauges; ++g) {
+            const GeoPoint& point = initSetting.logGaugeLonLat[g];
+            double lon = point.lon_deg;
+            if (lon < std::min(west,east) || lon > std::max(west,east))
+                lon += 360.0*std::round(((west+east)*0.5-lon)/360.0);
+            const double x=(lon-west)/(east-west)*(nx-1);
+            const double y=(point.lat_deg-south)/(north-south)*(ny-1);
+            if (!(x>=-1e-7 && x<=nx-1+1e-7 && y>=-1e-7 && y<=ny-1+1e-7))
+                throw std::runtime_error("Gauge outside CBF domain: " + initSetting.gaugeNames[g]);
+            // At a half-cell tie use the lower index, like the original ordered scan.
+            initSetting.logGauges[g]=Point(2+int(std::ceil(y-0.5)),2+int(std::ceil(x-0.5)));
+        }
+        return;
+    }
 	if (!TerrainGeo()) {
 		MessageBox(0, "Gauge lon/lat logging requires bathymetry geo header ([minlon],[dlon],[nlon],[minlat],[dlat],[nlat]).", "Error!", MB_OK);
 		return;
@@ -543,7 +564,7 @@ bool browseInputCML(){
 	ofn.lpstrFile[0] = '\0';
 	ofn.nMaxFile = sizeof(szFile);
 	ofn.lpstrTitle = "Open Input File";
-	ofn.lpstrFilter = "Celeris input file (*.cml)\0*.CML\0All types (*.*)\0*.*\0\0";
+	ofn.lpstrFilter = "Celeris case (*.toml, *.cml)\0*.toml;*.cml\0All types (*.*)\0*.*\0\0";
 	ofn.nFilterIndex = 1;
 	ofn.lpstrFileTitle = NULL;
 	ofn.nMaxFileTitle = 0;
@@ -572,6 +593,18 @@ bool browseInputCML(){
 
 void readGraphicsInput_helper(TiXmlElement* root);
 bool readGraphicsInput();
+static void setInitialCamera()
+{
+		if(initSetting.graphics.autoCam){
+			initSetting.graphics.camera.fov = 50.0f;
+			initSetting.graphics.camera.x = - initSetting.width / 2;
+			initSetting.graphics.camera.y = 0;
+			initSetting.graphics.camera.z = sqrt( initSetting.width*initSetting.width + initSetting.length*initSetting.length); //sqrt(initSetting.width * initSetting.length) * 1.2;
+			initSetting.graphics.camera.pitch = -1;
+			initSetting.graphics.camera.yaw = atan(initSetting.width/initSetting.length);
+		}
+}
+
 bool readInputCML()
 {
 	if(readGraphicsInput())
@@ -579,6 +612,17 @@ bool readInputCML()
 		return 1;
 	}
 
+    const auto dot = initSetting.initCMLName.find_last_of('.');
+    if (dot != std::string::npos && !_stricmp(initSetting.initCMLName.c_str()+dot, ".toml")) {
+        try {
+            readTomlCase(initSetting.initCMLName, initSetting);
+            setInitialCamera();
+            return false;
+        } catch (const std::exception& e) {
+            MessageBoxA(nullptr, e.what(), "TOML case input error", MB_ICONERROR);
+            return true;
+        }
+    }
 	TiXmlDocument doc(initSetting.initCMLName);
 	bool loadOkay = doc.LoadFile();
 	if (loadOkay)
@@ -1149,14 +1193,7 @@ bool readInputCML()
 			}
 		}
 		
-		if(initSetting.graphics.autoCam){
-			initSetting.graphics.camera.fov = 50.0f;
-			initSetting.graphics.camera.x = - initSetting.width / 2;
-			initSetting.graphics.camera.y = 0;
-			initSetting.graphics.camera.z = sqrt( initSetting.width*initSetting.width + initSetting.length*initSetting.length); //sqrt(initSetting.width * initSetting.length) * 1.2;
-			initSetting.graphics.camera.pitch = -1;
-			initSetting.graphics.camera.yaw = atan(initSetting.width/initSetting.length);
-		}
+		setInitialCamera();
 		return 0;
 	}
 	else

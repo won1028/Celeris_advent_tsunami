@@ -311,8 +311,8 @@ void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
         if (cursor.x >= 0 && cursor.y >= 0 && d2 < best) { best = d2; hover = g; }
     }
     if (hover >= 0) {
-        char name[32];
-        std::snprintf(name, sizeof(name), "G%d", hover+1);
+        const auto label = initSetting.gaugeNames.empty() ? "G"+std::to_string(hover+1) : initSetting.gaugeNames[hover];
+        const char* name = label.c_str();
         const ImVec2 sz = ImGui::CalcTextSize(name);
         const ImVec2 limit = map->GetClipRectMax();
         const ImVec2 pos(std::max(2.f, std::min(cursor.x+10.f, limit.x-sz.x-4)),
@@ -332,6 +332,11 @@ void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
         if (specs->SpecsCount) {
             const auto spec = specs->Specs[0];
             std::stable_sort(rows.begin(), rows.end(), [spec](const Station& a, const Station& b) {
+                if (spec.ColumnIndex == 0 && !initSetting.gaugeNames.empty()) {
+                    const auto& names=initSetting.gaugeNames;
+                    return spec.SortDirection == ImGuiSortDirection_Descending ?
+                        names[a.id] > names[b.id] : names[a.id] < names[b.id];
+                }
                 const double av = spec.ColumnIndex == 0 ? a.id : spec.ColumnIndex == 1 ? a.x : a.y;
                 const double bv = spec.ColumnIndex == 0 ? b.id : spec.ColumnIndex == 1 ? b.x : b.y;
                 return spec.SortDirection == ImGuiSortDirection_Descending ? av > bv : av < bv;
@@ -349,7 +354,9 @@ void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
         const Station& row = rows[k];
         ImGui::TableNextRow();
         if (row.id == hover) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(249,248,113,255));
-        ImGui::TableSetColumnIndex(0); ImGui::Text("G%d", row.id+1);
+        ImGui::TableSetColumnIndex(0);
+        if (initSetting.gaugeNames.empty()) ImGui::Text("G%d", row.id+1);
+        else ImGui::TextUnformatted(initSetting.gaugeNames[row.id].c_str());
         if (row.id == hover && !ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);
         ImGui::TableSetColumnIndex(1); ImGui::Text(geo ? "%.5f" : "%.0f", row.x);
         ImGui::TableSetColumnIndex(2); ImGui::Text(geo ? "%.5f" : "%.0f", row.y);

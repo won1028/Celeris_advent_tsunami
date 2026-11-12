@@ -7,9 +7,6 @@ popd
 exit /b %result%
 
 :build
-if not exist "..\library\imgui\imgui.cpp" (
-    git -C ".." submodule update --init -- library/imgui || exit /b 1
-)
 if not exist "%DXSDK_DIR%\Include\xnamath.h" goto sdk_missing
 if not exist "%DXSDK_DIR%\Lib\x64\d3dx11.lib" goto sdk_missing
 if not defined BOOST_ROOT (

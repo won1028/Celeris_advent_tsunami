@@ -33,9 +33,8 @@ the repository root:
 
     .\build\build.cmd
 
-On the imgui branch the first build initializes the pinned Dear ImGui v1.91.9b
-Git submodule in library/imgui. This requires Git and access to GitHub.
-To initialize it manually, run git submodule update --init -- library/imgui.
+The imgui branch includes the Dear ImGui v1.91.9b core and Win32/DX11
+backend sources in library/imgui, together with the upstream license.
 
 The script compiles the sources in srcd/ and library/, writes intermediate
 files to build/out/ and places Celeris.exe in the repository root.

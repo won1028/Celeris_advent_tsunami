@@ -64,12 +64,17 @@ Create parent directories before running and use separate names for inputs
 and outputs. Existing time series are appended; use a fresh output location
 for an independent run.
 
-* domain: set bathymetry_file, nx, ny, width_m and length_m for a specific
-  physical domain. Omitted dimensions use the application defaults; omitting
-  bathymetry_file uses the existing no-bathymetry initialization.
-  nx and ny are physical mesh dimensions, excluding ghost cells. Width
-  and length are the dimensions in the model plane in metres. The CBF
-  retains its existing format. Geographic stations require a CBF geo header.
+* Geographic domain: supply nx, ny, minlon, minlat, dlon, dlat and
+  bathymetry_file under [domain]. The first sample is (minlon,minlat);
+  dlon and dlat are positive increments in degrees, east and north.
+  W = R * radians(dlon) * (nx-1), L = R * radians(dlat) * (ny-1)
+  on the model plane (R = 6378137 m). Spherical metrics apply latitude
+  separately. The TOML does not need width_m or length_m.
+  The CBF starts with [nlon] and [nlat] counts matching nx and ny,
+  an optional line of equals signs, then nx * ny elevations (x fastest,
+  southernmost row first, no ghost cells). Extra legacy header fields
+  are ignored when TOML supplies the geographic grid. Older TOML/CML
+  cases with a full CBF header and Cartesian metre-based cases still work.
 * model: type is NLSW or BSNQ, grid is Spherical or Cartesian. Configure
   timestep_s, simulation_time_s, epsilon, theta, friction, friction_coefficient,
   adaptive, correction_steps and timesteps_per_frame as needed.

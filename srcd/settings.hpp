@@ -430,6 +430,8 @@ struct InitSetting {
 	bool is_there_new_solitary_wave;
 	
 	//Log
+    bool hasDomainGeo = false;
+    double minLonDeg = 0, minLatDeg = 0, dLonDeg = 0, dLatDeg = 0;
     bool tomlCase = false, fullDomainLog = false, saveMaxWave = true;
     int fullDomainStep = 100, rangeLogStep = 100;
     std::string sharedTimePrefix;

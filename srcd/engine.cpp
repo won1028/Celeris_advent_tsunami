@@ -924,8 +924,10 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
 
-    const int nx_out = nx + 4;
-    const int ny_out = ny + 4;
+    const int offset = initSetting.hasDomainGeo ? 2 : 0;
+    const int pitch = nx + 4;
+    const int nx_out = pitch - 2 * offset;
+    const int ny_out = ny + 4 - 2 * offset;
 
     time_t timer = time(0);
     struct tm* now = localtime(&timer);
@@ -936,17 +938,17 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     std::string fileName = initSetting.logPath + "/" + s.str() + ".cbf";
     std::ofstream myfile;
     if (!myfile.is_open()) {
-        myfile.open(fileName.c_str(), std::ios::out | std::ios::app);
+        myfile.open(fileName.c_str(), std::ios::out);
     }
 
-    myfile << "[nx] " << nx_out << "\n";
-    myfile << "[ny] " << ny_out << "\n";
+    myfile << (initSetting.hasDomainGeo ? "[nlon] " : "[nx] ") << nx_out << "\n";
+    myfile << (initSetting.hasDomainGeo ? "[nlat] " : "[ny] ") << ny_out << "\n";
     myfile << "\n" << "\n";
     myfile << "====================================" << "\n";
 
     for (int j = 0; j < ny_out; ++j) {
         for (int i = 0; i < nx_out; ++i) {
-            float z = g_bottom[nx_out * j + i].BA;
+            float z = g_bottom[pitch * (j + offset) + i + offset].BA;
             myfile << z;
             if (i < nx_out - 1) myfile << "\t";
         }

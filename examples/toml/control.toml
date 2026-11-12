@@ -4,8 +4,10 @@
 bathymetry_file = "flat.cbf"
 nx = 64
 ny = 64
-width_m = 70132.0
-length_m = 70132.0
+minlon = 135.0
+minlat = 35.0
+dlon = 0.01
+dlat = 0.01
 still_water_elevation_m = 0.0
 
 [model]

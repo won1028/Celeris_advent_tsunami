@@ -186,6 +186,24 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.nx=c.integer("domain.nx",s.nx,4,16380); s.ny=c.integer("domain.ny",s.ny,4,16380);
     s.width=c.number("domain.width_m",s.width); s.length=c.number("domain.length_m",s.length);
     require(s.width>0 && s.length>0,"domain.width_m and domain.length_m must be positive");
+    for (const char* key : {"domain.minlon","domain.minlat","domain.dlon","domain.dlat"})
+        if (c.table->contains_qualified(key)) s.hasDomainGeo = true;
+    if (s.hasDomainGeo) {
+        for (const char* key : {"domain.nx","domain.ny","domain.minlon","domain.minlat","domain.dlon","domain.dlat"})
+            require(c.table->contains_qualified(key), std::string("Missing TOML setting: ") + key);
+        s.minLonDeg = c.number("domain.minlon",0);
+        s.minLatDeg = c.number("domain.minlat",0);
+        s.dLonDeg = c.number("domain.dlon",0);
+        s.dLatDeg = c.number("domain.dlat",0);
+        require(s.dLonDeg > 0 && s.dLatDeg > 0, "Domain increments must be positive degrees");
+        const double lonSpan = (s.nx-1) * s.dLonDeg;
+        const double latSpan = (s.ny-1) * s.dLatDeg;
+        require(lonSpan <= 360.0 + 1e-9 && s.minLatDeg >= -90 && s.minLatDeg + latSpan <= 90.0 + 1e-9,
+                "Geographic domain extends beyond valid latitude or spans more than 360 degrees");
+        const double metresPerDegree = 6378137.0 * std::acos(-1.0) / 180.0;
+        s.width = static_cast<float>(metresPerDegree * lonSpan);
+        s.length = static_cast<float>(metresPerDegree * latSpan);
+    }
     s.stillWaterElevation=c.number("domain.still_water_elevation_m",0);
     auto inputPath = [&](const std::string& key, std::string& destination) {
         auto path = c.str(key);

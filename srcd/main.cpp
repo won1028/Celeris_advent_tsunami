@@ -329,7 +329,7 @@ void update_geo_gauges_to_grid_indices() // jewon log
         double west, south, east, north;
         if (!TerrainGetCellLonLat(2,2,west,south) || !TerrainGetCellLonLat(nx+1,ny+1,east,north) ||
             east == west || north == south)
-            throw std::runtime_error("Geographic gauges require a georeferenced CBF: " + initSetting.bathymetryFileName);
+            throw std::runtime_error("Geographic gauges require TOML domain coordinates or a legacy geographic CBF: " + initSetting.bathymetryFileName);
         for (int g=0; g<initSetting.countOfGauges; ++g) {
             const GeoPoint& point = initSetting.logGaugeLonLat[g];
             double lon = point.lon_deg;

@@ -39,6 +39,8 @@
 #include "terrain_heightfield.hpp"
 
 #include <fstream>
+#include <sstream>
+#include <stdexcept>
 
 #include <cmath>
 #include <string>
@@ -196,6 +198,29 @@ void decodeLine (std::string* tag, std::string* value, std::string line) {
     }
 }
 
+// A TOML-defined grid uses the CBF only for sample counts and elevations.
+static void checkCbfCounts(std::istream& in, int nx, int ny)
+{
+    int nlon = 0, nlat = 0;
+    std::string line;
+    while (in >> std::ws && in.peek() == '[') {
+        std::getline(in,line);
+        std::istringstream header(line);
+        std::string tag;
+        header >> tag;
+        if (tag != "[nlon]" && tag != "[nlat]") continue; // older CBF metadata
+        int& count = tag == "[nlon]" ? nlon : nlat;
+        char extra;
+        if (count != 0 || !(header >> count) || count <= 0 || (header >> extra))
+            throw std::runtime_error("Invalid CBF count " + tag + " in " + initSetting.bathymetryFileName);
+    }
+    if (nlon != nx || nlat != ny)
+        throw std::runtime_error("CBF [nlon],[nlat] = " + std::to_string(nlon) + " x " +
+            std::to_string(nlat) + " must match TOML nx,ny = " + std::to_string(nx) +
+            " x " + std::to_string(ny) + " in " + initSetting.bathymetryFileName);
+    if (in.peek() == '=') std::getline(in,line);
+}
+
 //CAUTION: bathymetry does not have ghost zones
 void readBathymetry (){
     g_geo_valid = false; // jewon
@@ -209,8 +234,19 @@ void readBathymetry (){
 	std::ifstream in ((initSetting.bathymetryFileName).c_str());
 	//MISSING catch
 	
-	if (in){
-		std::string line;
+	if (initSetting.hasDomainGeo) {
+        bathymetry_nx = g_nlon = initSetting.nx;
+        bathymetry_ny = g_nlat = initSetting.ny;
+        g_minlon_deg = initSetting.minLonDeg;
+        g_minlat_deg = initSetting.minLatDeg;
+        g_dlon_deg = initSetting.dLonDeg;
+        g_dlat_deg = initSetting.dLatDeg;
+        g_geo_valid = true;
+        if (in.is_open()) checkCbfCounts(in, bathymetry_nx, bathymetry_ny);
+        else if (initSetting.bathymetryFileName != "NA" && !initSetting.bathymetryFileName.empty())
+            throw std::runtime_error("Cannot open CBF: " + initSetting.bathymetryFileName);
+    } else if (in){
+        std::string line;
 		std::string tag = "";
 		std::string value = "";
 
@@ -286,16 +322,24 @@ void readBathymetry (){
     initSetting.min_negative_bathy = 0.0f;
 
 	initSetting.min_bathy = 1e10; // initialized to a very large float!!!
+	const bool checkSamples = initSetting.hasDomainGeo && in.is_open();
 	for (int j = 0; j < bathymetry_ny; ++j) {
 		for (int i = 0; i < bathymetry_nx; ++i) {
 			float z = 0;
-			if (in) {in >> z;}
+			if (checkSamples) {
+                if (!(in >> z) || !std::isfinite(z))
+                    throw std::runtime_error("Missing or invalid CBF elevation at row " +
+                        std::to_string(j+1) + ", column " + std::to_string(i+1));
+            } else if (in) {in >> z;}
 			bathymetry[j*bathymetry_nx + i] = z;
 			initSetting.max_positive_bathy = std::max(initSetting.max_positive_bathy, z);
 			initSetting.min_negative_bathy = std::min(initSetting.min_negative_bathy, z);
 			initSetting.min_bathy = std::min(initSetting.min_bathy,z);
 		}
 	}
+
+    if (checkSamples && (in >> std::ws).peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Extra data after nx * ny CBF elevations: " + initSetting.bathymetryFileName);
 
 	// float max_celerity = sqrt((initSetting.stillWaterElevation - initSetting.min_bathy)*GetSetting("gravity"));
 	// const float nx = GetIntSetting("mesh_size_x");
@@ -313,7 +357,12 @@ void readBathymetry (){
     double dx = 0.0;
     double dy = 0.0;
 
-    if (g_geo_valid && g_dlon_deg != 0.0 && g_dlat_deg != 0.0) {
+    if (initSetting.hasDomainGeo) {
+        W = initSetting.width;
+        L = initSetting.length;
+        dx = double(W) / (nx - 1);
+        dy = double(L) / (ny - 1);
+    } else if (g_geo_valid && g_dlon_deg != 0.0 && g_dlat_deg != 0.0) {
         const double DEG2RAD = std::acos(-1.0) / 180.0;
 
         const double src_dx = EARTH_RADIUS_M * std::fabs(g_dlon_deg * DEG2RAD);

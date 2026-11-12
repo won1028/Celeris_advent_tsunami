@@ -336,6 +336,8 @@ void GuiManager::draw(ID3D11RenderTargetView* target, float simulationTime, POIN
         if (ImGui::Button("Reset run")) { initSetting.rereadBathy = true; g_reset_type = R_MESH; }
         ImGui::SameLine();
         if (ImGui::Button("Hide controls")) shown = false;
+        ImGui::SameLine();
+        if (ImGui::Button(fixedView ? "Return" : "Fixed view")) fixedView = !fixedView;
         if (ImGui::BeginTabBar("simulation")) {
             if (ImGui::BeginTabItem("Cursor")) {
                 if (GetSetting("depth") >= 0) {

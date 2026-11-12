@@ -68,7 +68,7 @@ public:
     void dumpMaxWaveToFile(); // jewon
 
 	// call following camera move or window resize  
-	void moveCamera(float cam_x, float cam_y, float cam_z, float yaw, float pitch, int vp_width, int vp_height);
+	void moveCamera(float cam_x, float cam_y, float cam_z, float yaw, float pitch, int vp_width, int vp_height, bool fixedView = false);
 
     // update the water
     void timestep();

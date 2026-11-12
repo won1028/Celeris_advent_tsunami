@@ -1092,7 +1092,7 @@ void ShallowWaterEngine::newTerrainSettings()
     fillTerrainTexture();
 }
 
-void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float pitch_, int vw, int vh)
+void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float pitch_, int vw, int vh, bool fixedView)
 {
     pitch = pitch_;
     yaw = yaw_;
@@ -1109,9 +1109,23 @@ void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float
     const float fov = GetSetting("fov");  // x fov in degrees
     const float fov_r = fov / 45.0f * std::atan(1.0f);
     xpersp = 1.0f / tan(fov_r * 0.5f);
-    ypersp = float(vw)/float(vh) * xpersp;
-    //ypersp = 1.0f / tan(fov_r * 0.5f);
-    //xpersp = float(vw)/float(vh) * ypersp;
+    ypersp = float(std::max(1, vw)) / float(std::max(1, vh)) * xpersp;
+
+    if (fixedView) {
+        const float width = GetSetting("valley_width");
+        const float length = GetSetting("valley_length");
+        const float scale = GetSetting("Vertical_Scale");
+        const float top = std::max(initSetting.max_positive_bathy, initSetting.stillWaterElevation) * scale;
+        const float bottom = initSetting.min_negative_bathy * scale;
+        // Fit both projected spans, including a small margin at the highest terrain.
+        const float distance = 0.51f * std::max(width * xpersp, length * ypersp);
+        camera_x = 0;
+        camera_y = length * 0.5f;
+        camera_z = top + std::max(distance, 2.0f * near_plane_dist);
+        pitch = -2.0f * std::atan(1.0f);
+        yaw = 0;
+        far_plane_dist = std::max(far_plane_dist, camera_z - bottom + distance);
+    }
     
     fillConstantBuffers();
 }    

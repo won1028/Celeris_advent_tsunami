@@ -187,7 +187,7 @@ public:
 
     void onMouseMove(int new_x, int new_y) 
     {
-        if (right_mouse_down) {
+        if (right_mouse_down && !gui_manager.isFixedView()) {
             const int dx = new_x - mx;
             const int dy = new_y - my;
 
@@ -204,7 +204,7 @@ public:
         my = new_y;
     }
 
-    void update(float dt)
+    void updateFreeCamera(float dt)
     {
         // HACK to communicate camera resets back from the gui.
         gui_manager.getCameraReset(cam_x, cam_y, cam_z, pitch, yaw);
@@ -264,9 +264,13 @@ public:
                                                    std::min(std::max(0.0f, cam_y), L));
 		cam_z = std::min(std::max(W,L) + w_height, cam_z);        
         
-        // TODO: only need to call this if the camera actually moved
-        // (or the window resized...)
-        engine.moveCamera(cam_x, cam_y, cam_z, yaw, pitch, g_width, g_height);
+    }
+
+    void update(float dt)
+    {
+        const bool fixedView = gui_manager.isFixedView();
+        if (!fixedView) updateFreeCamera(dt);
+        engine.moveCamera(cam_x, cam_y, cam_z, yaw, pitch, g_width, g_height, fixedView);
 
         if (!gui_manager.mapCursor(cursorPixel)) cursorPixel = {-1, -1};
         UpdateMousePick(cursorPixel.x, cursorPixel.y, engine, cursorBed);

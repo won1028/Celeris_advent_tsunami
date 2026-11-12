@@ -56,6 +56,8 @@ Application graphics defaults still come from graphics/graphics.init.
 
 TOML cases use the vendored C++14 cpptoml v0.1.1 reader (MIT license in
 library/cpptoml/LICENSE). No separate installation is needed. Use UTF-8.
+The case title is the TOML filename without its final extension. An older
+top-level name key is accepted and ignored.
 Relative inputs start at the TOML file's directory. Relative outputs use
 output.directory, which defaults to the TOML file's directory.
 Create parent directories before running and use separate names for inputs
@@ -87,7 +89,7 @@ for an independent run.
   name as the last tab-separated field. The first column is the zero-based
   station ID in original CSV order. Column sorting in the GUI changes
   only the table view.
-* full_domain: enabled, log_step and output_file independently control
+* output.full: enabled, log_step and output_file independently control
   whole-texture snapshots (including ghost cells, as in CML fullDomain).
   Both sampled outputs have their own <output_file>.time.txt and
   <output_file>.time-elapsed.txt axes. log_step counts solver steps.
@@ -100,7 +102,8 @@ for an independent run.
 Additional CML-to-TOML settings
 -------------------------------
 
-* hotStartFilePath -> domain.hot_start_file (same input file format).
+* hotStartFilePath -> [hotstart] enabled and hotstart_file. A disabled
+  hot start does not open the file.
 * WaveMakerFilePath and WaveMaker -> wavemaker.file, x_axis, y_axis,
   start, end, delta_width in the [wavemaker] table.
 * tideSurgeSLR -> [tide_surge_slr] auto, min_m, max_m, set_m.
@@ -120,12 +123,14 @@ Additional CML-to-TOML settings
   gauges, ranges, full-domain dumps and their time axes.
 * logPath -> output.directory. timeAxis filename -> output.time_axis_prefix
   (omit .txt). The optional shared model/elapsed time axes are written at
-  output.range_log_step, defaulting to gauges.log_step. Keep the same
-  step for full_domain, gauges and ranges to reproduce one CML cadence.
-* For each CML range, add [[output.ranges]] with output_file, x_min,
+  output.ranges.log_step, defaulting to gauges.log_step. Keep the same
+  step for output.full, gauges and ranges to reproduce one CML cadence.
+* For each CML range, add [[output.ranges.regions]] with output_file, x_min,
   y_min, x_max and y_max. Coordinates are inclusive texture indices
   (0 through nx+3 or ny+3). Each rectangle has its own .time.txt and
-  .time-elapsed.txt alongside its data. Omit the array to disable ranges.
+  .time-elapsed.txt alongside its data. Set output.ranges.enabled to activate the rectangles.
+  Legacy domain.hot_start_file, [full_domain] and [[output.ranges]] with
+  output.range_log_step also remain supported.
 * In [graphics], dissipationIntensity maps to show_dissipation,
   dissipation_threshold, whitewater_decay. drylandDepthOfInundation maps
   to inundation_auto, show_inundation, inundation_depth_m, inundation_max_m.
@@ -143,10 +148,13 @@ Example additions to a control.toml (illustrative values):
 
     [output]
     directory = "."
-    range_log_step = 10
     time_axis_prefix = "time_axis"
 
-    [[output.ranges]]
+    [output.ranges]
+    enabled = true
+    log_step = 10
+
+    [[output.ranges.regions]]
     output_file = "section.txt"
     x_min = 2
     x_max = 20

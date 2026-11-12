@@ -175,7 +175,9 @@ void boundary(Config& c,const std::string& file,const std::string& side,Boundary
 void readTomlCase(const std::string& file, InitSetting& s) {
     Config c(file);
     s.tomlCase=true;
-    s.project_name=c.str("name","Celeris");
+    c.str("name"); // Accept the key in older case files.
+    const auto basename = file.substr(file.find_last_of("/\\") + 1);
+    s.project_name = basename.substr(0, basename.find_last_of('.'));
     const auto bathy=c.str("domain.bathymetry_file");
     if (!bathy.empty()) {
         s.bathymetryFileName=resolve(file,bathy);
@@ -191,7 +193,19 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         destination = resolve(file, path);
         require(bool(std::ifstream(destination)), "Cannot open " + destination);
     };
-    inputPath("domain.hot_start_file", s.initWFileName);
+    if (c.table->contains("hotstart")) {
+        require(!c.table->contains_qualified("domain.hot_start_file"),
+                "Choose [hotstart] or domain.hot_start_file");
+        const auto path = c.str("hotstart.hotstart_file");
+        if (c.value("hotstart.enabled", false)) {
+            require(!path.empty(), "Enabled hot start requires hotstart.hotstart_file");
+            inputPath("hotstart.hotstart_file", s.initWFileName);
+        } else {
+            s.initWFileName = "NA";
+        }
+    } else {
+        inputPath("domain.hot_start_file", s.initWFileName);
+    }
     inputPath("wavemaker.file", s.WaveMakerFileName);
     s.XAXIS = c.integer("wavemaker.x_axis", s.XAXIS, 0, 1);
     s.YAXIS = c.integer("wavemaker.y_axis", s.YAXIS, 0, 1);
@@ -271,8 +285,11 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const std::string outputBase = s.logPath + "/";
     auto timeAxis = c.str("output.time_axis_prefix");
     if (!timeAxis.empty()) s.sharedTimePrefix = resolve(outputBase,timeAxis);
-    s.rangeLogStep = c.integer("output.range_log_step",s.logStep,1,2147483647);
-    c.records("output.ranges", [&](Config& range) {
+    const bool groupedRanges = bool(c.table->get_table_qualified("output.ranges"));
+    const bool rangesEnabled = !groupedRanges || c.value("output.ranges.enabled", false);
+    const auto stepKey = groupedRanges ? "output.ranges.log_step" : "output.range_log_step";
+    s.rangeLogStep = c.integer(stepKey,s.logStep,1,2147483647);
+    c.records(groupedRanges ? "output.ranges.regions" : "output.ranges", [&](Config& range) {
         require(s.countOfRanges < InitSetting::MAX_NUM_RANGE, "Too many output ranges");
         const int x0 = range.integer("x_min",-1,0,s.nx+3);
         const int y0 = range.integer("y_min",-1,0,s.ny+3);
@@ -281,6 +298,9 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         s.logRange[s.countOfRanges++] = Range(resolve(outputBase,range.str("output_file")),
                                                Point(x0,y0),Point(x1,y1));
     });
+    if (groupedRanges && rangesEnabled)
+        require(s.countOfRanges > 0, "Enabled range output requires [[output.ranges.regions]]");
+    if (!rangesEnabled) s.countOfRanges = 0;
     s.gaugeOutput=resolve(outputBase,c.str("gauges.output_file","gauges.txt"));
     s.gaugesFilename=s.gaugeOutput;
     const auto coords = c.str("gauges.coordinates","lonlat");
@@ -326,13 +346,16 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     });
     s.doLog = s.doLog && loggingEnabled;
     require(!s.doLog || s.countOfGauges>0,"Enabled gauge output requires station rows");
-    s.fullDomainLog=c.value("full_domain.enabled",false) && loggingEnabled;
+    const bool groupedFull = c.table->contains_qualified("output.full");
+    require(!groupedFull || !c.table->contains("full_domain"), "Choose [output.full] or [full_domain]");
+    const std::string full = groupedFull ? "output.full." : "full_domain.";
+    s.fullDomainLog=c.value(full+"enabled",false) && loggingEnabled;
     if (!loggingEnabled) {
         s.countOfRanges = 0;
         s.sharedTimePrefix.clear();
     }
-    s.fullDomainStep=c.integer("full_domain.log_step",100,1,2147483647);
-    s.fullDomainOutput=resolve(outputBase,c.str("full_domain.output_file","full_domain.txt"));
+    s.fullDomainStep=c.integer(full+"log_step",100,1,2147483647);
+    s.fullDomainOutput=resolve(outputBase,c.str(full+"output_file","full_domain.txt"));
     s.saveMaxWave=c.value("max_eta.enabled",true);
     s.maxWavePrefix=resolve(outputBase,c.str("max_eta.output_prefix","max_wave"));
     auto& v=s.graphics;

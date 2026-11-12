@@ -1,5 +1,4 @@
 # Synthetic demonstration. Paths are relative to this file.
-name = "Small spherical test"
 
 [domain]
 bathymetry_file = "flat.cbf"
@@ -16,6 +15,10 @@ timestep_s = 0.5
 simulation_time_s = 60
 friction = "Manning"
 friction_coefficient = 0.02
+
+[hotstart]
+enabled = false
+hotstart_file = "hotstart.file"
 
 [gaussian_hump]
 enabled = true
@@ -48,10 +51,21 @@ locations_file = "gauge_locations.csv"
 log_step = 10
 output_file = "gauges.txt"
 
-[full_domain]
+[output.full]
 enabled = false
 log_step = 100
 output_file = "full_domain.txt"
+
+[output.ranges]
+enabled = false
+log_step = 100
+
+[[output.ranges.regions]]
+output_file = "transect_x.txt"
+x_min = 2
+x_max = 65
+y_min = 33
+y_max = 33
 
 [max_eta]
 enabled = true

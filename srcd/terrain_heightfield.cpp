@@ -868,6 +868,16 @@ bool TerrainGetCellLonLat(int ii, int jj, double& lon_deg, double& lat_deg){
     const double x = ((double)ii - 2.0) / (double)(nx - 1) * Wd - (Wd / 2.0);
     const double y = ((double)jj - 2.0) / (double)(ny - 1) * Ld;
 
+    return TerrainWorldLonLat(x, y, lon_deg, lat_deg);
+}
+
+bool TerrainWorldLonLat(double x, double y, double& lon_deg, double& lat_deg)
+{
+    const double Wd = GetSetting("valley_width");
+    const double Ld = GetSetting("valley_length");
+    if (!TerrainGeo() || Wd <= 0 || Ld <= 0 || g_src_bathy_nx < 2 || g_src_bathy_ny < 2)
+        return false;
+
     // map back to source bathymetry fractional index
     double src_i = (x + Wd / 2.0) / Wd * (double)(g_src_bathy_nx - 1);
     double src_j = y / Ld * (double)(g_src_bathy_ny - 1);

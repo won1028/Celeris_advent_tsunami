@@ -43,11 +43,13 @@ public:
     ~GuiManager();
     GuiManager(const GuiManager&) = delete;
     GuiManager& operator=(const GuiManager&) = delete;
-    void draw(ID3D11RenderTargetView* target, float simulationTime);
+    void draw(ID3D11RenderTargetView* target, float simulationTime, POINT cursorPixel, float bed);
     bool isPause() const { return paused; }
     bool isGuiShown() const { return shown; }
+    bool isFixedView() const { return fixedView; }
     bool capturesKeyboard() const;
     bool capturesMouse() const;
+    bool mapCursor(POINT& pixel) const;
     void switchPause() { paused = !paused; }
     bool getCameraReset(float&, float&, float&, float&, float&);
 private:
@@ -56,5 +58,6 @@ private:
     int width;
     bool paused = false;
     bool shown = true;
+    bool fixedView = false;
     bool resetCamera = true;
 };

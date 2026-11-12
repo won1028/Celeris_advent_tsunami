@@ -67,6 +67,7 @@ extern boost::scoped_array<BottomEntry> g_bottom;
 extern boost::scoped_array<MetricEntry> g_metric;
 
 bool TerrainGeo();
+bool TerrainWorldLonLat(double x, double y, double& lon_deg, double& lat_deg);
 bool TerrainGetCellLonLat(int ii, int jj, double& lon_deg, double& lat_deg);
 
 #endif

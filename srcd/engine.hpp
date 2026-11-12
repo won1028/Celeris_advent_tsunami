@@ -68,7 +68,7 @@ public:
     void dumpMaxWaveToFile(); // jewon
 
 	// call following camera move or window resize  
-	void moveCamera(float cam_x, float cam_y, float cam_z, float yaw, float pitch, int vp_width, int vp_height);
+	void moveCamera(float cam_x, float cam_y, float cam_z, float yaw, float pitch, int vp_width, int vp_height, bool fixedView = false);
 
     // update the water
     void timestep();
@@ -89,7 +89,7 @@ public:
 
     // mouse picking
     bool mousePick(int mouse_x, int mouse_y,
-                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v);
+                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v, float &bed);
     void applyMouseShader(float world_x, float world_y, float dt);
 
     // get water height (h + B) at the given point
@@ -286,6 +286,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> st_psRHSTextureView;
     Coercri::ComPtrWrapper<ID3D11RenderTargetView> st_psRHSRenderTargetView;
 
+    Coercri::ComPtrWrapper<ID3D11Texture2D> m_cursorStaging;
     // staging textures
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psFullSizeStagingTexture;
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psGetStatsStagingTexture4, m_psGetStatsStagingTexture1;
@@ -318,6 +319,10 @@ private:
     float current_timestep;
 	float old_timestep;
 	float old_old_timestep;
+    void writeMaxWaveCheckpoint();
+    bool haveMaxWave = false, maxWaveDirty = false;
+    ULONGLONG lastMaxWaveSave = 0;
+    Coercri::ComPtrWrapper<ID3D11Texture2D> m_gaugeStaging;
     float total_time;
 	int myTimestep_count;
 

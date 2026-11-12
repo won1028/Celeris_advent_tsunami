@@ -41,6 +41,11 @@
 
 #include <iostream>
 #include <complex>
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
 
 #include "coercri/dx11/core/dx_error.hpp"
 #include "coercri/gfx/load_bmp.hpp"
@@ -661,7 +666,7 @@ namespace {
 		ID3D11Buffer *t_cst_buf = cbuffer;
 	    context->PSSetConstantBuffers(1, 1, &t_cst_buf);
 	}
-	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, int nx, int ny, float total_time)
+	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time)
 	{ // Can get nx and ny using GetTextureSize(...)
 		std::string timeAxisFileName = initSetting.logPath + "/" + initSetting.timeAxisFilename +".txt";
 		std::ofstream timeAxisFile;
@@ -678,8 +683,39 @@ namespace {
 		elapsedTimeAxisFile << GetSetting("elapsed time") << "\n";
 
 
-		context->CopyResource(staging, tex);
-		MapTexture m(*context, *staging);
+        const bool packed = initSetting.countOfRanges == 0;
+        const int count = initSetting.countOfGauges;
+        if (!count && packed) return;
+
+        // Range rectangles keep their original coordinates in the full staging
+        // texture. Gauge-only logs pack one RGBA texel per gauge into one row.
+        bool copiedDomain = false;
+        for (int r = 0; r < initSetting.countOfRanges; ++r) {
+            const Range& range = initSetting.logRange[r];
+            if (range.bottomLeft.x < 0 || range.bottomLeft.y < 0 ||
+                range.topRight.x >= nx+4 || range.topRight.y >= ny+4 ||
+                range.topRight.x < range.bottomLeft.x || range.topRight.y < range.bottomLeft.y)
+                throw std::runtime_error("Log range is outside the simulation texture");
+            const D3D11_BOX box = {UINT(range.bottomLeft.x), UINT(range.bottomLeft.y), 0,
+                                   UINT(range.topRight.x+1), UINT(range.topRight.y+1), 1};
+            if (box.left == 0 && box.top == 0 && box.right == UINT(nx+4) && box.bottom == UINT(ny+4)) {
+                if (!copiedDomain) context->CopyResource(staging, tex);
+                copiedDomain = true;
+            } else if (!copiedDomain) {
+                context->CopySubresourceRegion(staging, 0, box.left, box.top, 0, tex, 0, &box);
+            }
+        }
+        ID3D11Texture2D* target = packed ? gaugeStaging : staging;
+        for (int g = 0; g < count; ++g) {
+            const UINT x = UINT(initSetting.logGauges[g].y), y = UINT(initSetting.logGauges[g].x);
+            if (x >= UINT(nx+4) || y >= UINT(ny+4))
+                throw std::runtime_error("Gauge is outside the simulation texture");
+            if (!copiedDomain) {
+                const D3D11_BOX cell = {x, y, 0, x+1, y+1, 1};
+                context->CopySubresourceRegion(target, 0, packed ? UINT(g) : x, packed ? 0 : y, 0, tex, 0, &cell);
+            }
+        }
+        MapTexture m(*context, *target);
 
 		for (int r = 0; r < initSetting.countOfRanges; ++r){
 			std::string fileName = initSetting.logPath + "/" + initSetting.logRange[r].name +".txt";	
@@ -704,8 +740,8 @@ namespace {
 		for (int g = 0; g < initSetting.countOfGauges; ++g){
 			int j = initSetting.logGauges[g].x;
 			int i = initSetting.logGauges[g].y;
-			const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
-			const float *p = reinterpret_cast<const float*>(q) + i * 4;
+            const char* q = static_cast<const char*>(m.msr.pData) + (packed ? 0 : size_t(j) * m.msr.RowPitch);
+            const float* p = reinterpret_cast<const float*>(q) + (packed ? g : i) * 4;
 
 			double lon_deg = 0.0;
 			double lat_deg = 0.0;
@@ -778,6 +814,8 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
 
 void ShallowWaterEngine::remesh(ResetType reset_type)
 {
+    haveMaxWave = false;
+    maxWaveDirty = false;
     createMeshBuffers();
     createSimBuffers();
     createTerrainTexture();
@@ -945,33 +983,108 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	}
 }
 
-void ShallowWaterEngine::dumpMaxWaveToFile() // jewon log
+namespace {
+std::string maxWaveBase()
 {
-    const int nx = GetIntSetting("mesh_size_x");
-    const int ny = GetIntSetting("mesh_size_y");
+    if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
+        return initSetting.logPath + "/max_wave";
+    const std::string& path = initSetting.initCMLName;
+    return path.substr(0, path.find_last_of("/\\") + 1) + "max_wave";
+}
 
-    context->CopyResource(m_psFullSizeStagingTexture.get(),
-                          m_psSimTexture[TEMPT_STATE].get());
+// Replace the last complete file only after the new file closes successfully.
+class PendingOutput {
+public:
+    explicit PendingOutput(const std::string& name)
+        : destination(name), temp(name + "." + std::to_string(GetCurrentProcessId()) + ".tmp") {}
+    ~PendingOutput() { std::remove(temp.c_str()); }
+    void publish() {
+        if (!MoveFileExA(temp.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING))
+            throw std::runtime_error("Cannot replace " + destination);
+    }
+    const std::string destination, temp;
+};
+}
 
-    MapTexture m(*context, *m_psFullSizeStagingTexture.get());
-
-    std::string fileName = initSetting.logPath + "/max_wave.txt";
-    std::ofstream myfile(fileName.c_str(), std::ios::out);
-
-    myfile << "# i\tj\tmax_w\th_at_max_w\n";
-
-    for (int j = 2; j < ny + 2; ++j) {
-        for (int i = 2; i < nx + 2; ++i) {
-            const char* q = reinterpret_cast<const char*>(m.msr.pData)
-                          + j * m.msr.RowPitch;
-            const float* p = reinterpret_cast<const float*>(q) + i * 4;
-
-            myfile << i << "\t"
-                   << j << "\t"
-                   << p[0] << "\t"   // w at max h
-                   << p[1] << "\n";  // max h
+void ShallowWaterEngine::writeMaxWaveCheckpoint()
+{
+    ID3D11Texture2D* peaks = m_psSimTexture[TEMPT_STATE].get();
+    D3D11_TEXTURE2D_DESC desc;
+    peaks->GetDesc(&desc);
+    const std::uint32_t dims[2] = {desc.Width - 4, desc.Height - 4};
+    PendingOutput file(maxWaveBase() + ".bin");
+    std::ofstream out(file.temp, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("Cannot open " + file.temp);
+    out.write("CELMAX01", 8);
+    out.write(reinterpret_cast<const char*>(dims), sizeof dims);
+    out.write(reinterpret_cast<const char*>(&total_time), sizeof total_time);
+    context->CopyResource(m_psFullSizeStagingTexture.get(), peaks);
+    {
+        MapTexture map(*context, *m_psFullSizeStagingTexture);
+        std::vector<float> row(2 * dims[0]);
+        for (UINT j = 0; j < dims[1]; ++j) {
+            const char* line = static_cast<const char*>(map.msr.pData) + size_t(j+2)*map.msr.RowPitch;
+            const float* src = reinterpret_cast<const float*>(line) + 2*4;
+            for (UINT i = 0; i < dims[0]; ++i) {
+                row[2*i] = src[4*i];
+                row[2*i+1] = src[4*i+1];
+            }
+            out.write(reinterpret_cast<const char*>(row.data()), row.size()*sizeof(float));
         }
     }
+    out.close();
+    if (!out) throw std::runtime_error("Cannot finish " + file.temp);
+    file.publish();
+    haveMaxWave = true;
+    maxWaveDirty = false;
+    lastMaxWaveSave = GetTickCount64();
+}
+
+void ShallowWaterEngine::dumpMaxWaveToFile()
+{
+    if (!haveMaxWave && !maxWaveDirty) return; // closed before the first step
+    if (maxWaveDirty) writeMaxWaveCheckpoint();
+
+    const std::string base = maxWaveBase();
+    std::ifstream in(base + ".bin", std::ios::binary);
+    char magic[8];
+    std::uint32_t dims[2];
+    float savedTime;
+    in.read(magic, sizeof magic);
+    in.read(reinterpret_cast<char*>(dims), sizeof dims);
+    in.read(reinterpret_cast<char*>(&savedTime), sizeof savedTime);
+    D3D11_TEXTURE2D_DESC desc;
+    m_psSimTexture[TEMPT_STATE].get()->GetDesc(&desc);
+    if (!in || std::memcmp(magic, "CELMAX01", 8) ||
+        dims[0] != desc.Width-4 || dims[1] != desc.Height-4 || savedTime != total_time)
+        throw std::runtime_error("Invalid max-wave checkpoint: " + base + ".bin");
+
+    PendingOutput file(base + ".txt");
+    std::ofstream out(file.temp);
+    if (!out) throw std::runtime_error("Cannot open " + file.temp);
+    out << "# i\tj\tmax_w\th_at_max_w\n";
+    std::vector<float> row(2*dims[0]);
+    std::string block;
+    block.reserve(256*1024);
+    for (UINT j = 0; j < dims[1]; ++j) {
+        if (!in.read(reinterpret_cast<char*>(row.data()), row.size()*sizeof(float)))
+            throw std::runtime_error("Truncated max-wave checkpoint: " + base + ".bin");
+        for (UINT i = 0; i < dims[0]; ++i) {
+            char line[96];
+            const int n = std::snprintf(line, sizeof line, "%u\t%u\t%.6g\t%.6g\n",
+                                        i+2, j+2, row[2*i], row[2*i+1]);
+            if (n < 0 || size_t(n) >= sizeof line) throw std::runtime_error("Cannot format max-wave row");
+            block.append(line, n);
+            if (block.size() >= 256*1024) {
+                out.write(block.data(), block.size());
+                block.clear();
+            }
+        }
+    }
+    out.write(block.data(), block.size());
+    out.close();
+    if (!out) throw std::runtime_error("Cannot finish " + file.temp);
+    file.publish();
 }
 
 void ShallowWaterEngine::newTerrainSettings()
@@ -979,7 +1092,7 @@ void ShallowWaterEngine::newTerrainSettings()
     fillTerrainTexture();
 }
 
-void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float pitch_, int vw, int vh)
+void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float pitch_, int vw, int vh, bool fixedView)
 {
     pitch = pitch_;
     yaw = yaw_;
@@ -996,9 +1109,23 @@ void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float
     const float fov = GetSetting("fov");  // x fov in degrees
     const float fov_r = fov / 45.0f * std::atan(1.0f);
     xpersp = 1.0f / tan(fov_r * 0.5f);
-    ypersp = float(vw)/float(vh) * xpersp;
-    //ypersp = 1.0f / tan(fov_r * 0.5f);
-    //xpersp = float(vw)/float(vh) * ypersp;
+    ypersp = float(std::max(1, vw)) / float(std::max(1, vh)) * xpersp;
+
+    if (fixedView) {
+        const float width = GetSetting("valley_width");
+        const float length = GetSetting("valley_length");
+        const float scale = GetSetting("Vertical_Scale");
+        const float top = std::max(initSetting.max_positive_bathy, initSetting.stillWaterElevation) * scale;
+        const float bottom = initSetting.min_negative_bathy * scale;
+        // Fit both projected spans, including a small margin at the highest terrain.
+        const float distance = 0.51f * std::max(width * xpersp, length * ypersp);
+        camera_x = 0;
+        camera_y = length * 0.5f;
+        camera_z = top + std::max(distance, 2.0f * near_plane_dist);
+        pitch = -2.0f * std::atan(1.0f);
+        yaw = 0;
+        far_plane_dist = std::max(far_plane_dist, camera_z - bottom + distance);
+    }
     
     fillConstantBuffers();
 }    
@@ -1741,7 +1868,7 @@ void ShallowWaterEngine::timestep()
 	{
 		//// Dumping to file ////
 		if (initSetting.doLog == true && timestep_count % initSetting.logStep == 0){
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(),nx,ny, total_time);
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, total_time);
 			//myfile.close();
 		}
 		timestep_count++;
@@ -1771,6 +1898,10 @@ void ShallowWaterEngine::timestep()
 	}
 	// Swap buffers.
 	sim_idx = 1 - sim_idx;
+    maxWaveDirty = true;
+    if (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000) {
+        writeMaxWaveCheckpoint();
+    }
 }
 void ShallowWaterEngine::afterTimestep()
 {
@@ -1998,7 +2129,10 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 	SetSetting("cfl_number", cfl * current_timestep);
     SetSetting("timestep", current_timestep);
     
-	SetSetting("time_ratio", (total_time - old_virtual_time) / (elapsed_time - old_real_time));
+	if (elapsed_time > old_real_time && total_time >= old_virtual_time)
+        SetSetting("time_ratio", (total_time - old_virtual_time) / (elapsed_time - old_real_time));
+    else if (elapsed_time < old_real_time || total_time < old_virtual_time)
+        SetSetting("time_ratio", 0);
 	SetSetting("virtual time", total_time);
 	SetSetting("elapsed time", elapsed_time);
 	old_virtual_time = total_time;
@@ -3723,6 +3857,11 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   0,
                   0);
 
+    if (initSetting.countOfGauges > 0 && !initSetting.countOfRanges)
+        CreateTexture(device, initSetting.countOfGauges, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT,
+                      true, m_gaugeStaging, 0, 0);
+    CreateTexture(device, 1, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT, true, m_cursorStaging, 0, 0);
+
     // Create another staging texture of size (NX/2) * (NY/4) for GetStats
     CreateTexture(device,
                   nx/2,
@@ -4977,98 +5116,45 @@ namespace {
 // otherwise, returns false (and corrupts world_xyz).
 
 bool ShallowWaterEngine::mousePick(int mouse_x, int mouse_y,
-                                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v)
+                                   float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v, float &bed)
 {
 	const float W = GetSetting("valley_width");
 	const float L = GetSetting("valley_length");
 	const int nx = GetIntSetting("mesh_size_x");
 	const int ny = GetIntSetting("mesh_size_y");
 
-    const XMMATRIX translate_camera_pos( 1, 0, 0, camera_x,
-                                         0, 1, 0, camera_y,
-                                         0, 0, 1, camera_z,
-                                         0, 0, 0, 1 );
-    const XMMATRIX rotate_around_z( cos(yaw), sin(yaw), 0, 0,
-                                    -sin(yaw), cos(yaw), 0, 0,
-                                    0, 0, 1, 0,
-                                    0, 0, 0, 1 );
-    const XMMATRIX rotate_around_x( 1, 0, 0, 0,
-                                    0, cos(pitch), -sin(pitch), 0,
-                                    0, sin(pitch), cos(pitch), 0,
-                                    0, 0, 0, 1);
-    const XMMATRIX swap_y_and_z( 1, 0, 0, 0,
-                                 0, 0, 1, 0,
-                                 0, 1, 0, 0,
-                                 0, 0, 0, 1 );
+    if (vp_width <= 0 || vp_height <= 0 || W <= 0 || L <= 0 || nx < 2 || ny < 2)
+        return false;
 
-    // transpose because D3D treats position vectors as row vectors for some reason...
-    const XMMATRIX eye_to_world = XMMatrixTranspose(translate_camera_pos * rotate_around_z * 
-        rotate_around_x * swap_y_and_z);
+    // Invert the camera rotation on a direction vector (no translation).
+    // The ray intersects the reference surface at world z = 0.
+    const double eyeX = (2.0 * (mouse_x + 0.5) / vp_width - 1.0) / xpersp;
+    const double eyeUp = (1.0 - 2.0 * (mouse_y + 0.5) / vp_height) / ypersp;
+    const double forward = cos(pitch) - sin(pitch) * eyeUp;
+    const double dz = sin(pitch) + cos(pitch) * eyeUp;
+    if (std::abs(dz) < 1e-12) return false;
+    const double distance = -camera_z / dz;
+    if (distance < near_plane_dist || distance > far_plane_dist) return false;
+    world_x = float(camera_x + distance * (cos(yaw) * eyeX + sin(yaw) * forward));
+    world_y = float(camera_y + distance * (-sin(yaw) * eyeX + cos(yaw) * forward));
+    if (!(world_x >= -W/2 && world_x <= W/2 && world_y >= 0 && world_y <= L))
+        return false;
 
-    const float ndc_x = 2 * (mouse_x + 0.5f) / vp_width - 1;
-    const float ndc_y = -2 * (mouse_y + 0.5f) / vp_height + 1;
-
-    const float stepsize = 1;  // in metres
-	const float maxLookUp = 2.0f * std::max(W, L);  // in metres
-
-    bool found = false;
-    XMFLOAT4 world_pos;
-
-
-    // step along the ray in multiples of stepsize.
-    // this is a bit inefficient, but it works well enough for what we want to use it for...
-
-    // this assumes resetTimestep has previously been called.
-    MapTexture m(*context, *m_psGetStatsStagingTexture4);
-
-    for (float eye_z = 1; eye_z < maxLookUp && !found; eye_z += stepsize) {
-
-        XMFLOAT4 eye_pos( eye_z * ndc_x / xpersp,
-                          eye_z * ndc_y / ypersp,
-                          eye_z,
-                          1 );
-        XMVECTOR eye_pos_vec = XMLoadFloat4(&eye_pos);
-        XMVECTOR world_pos_vec = XMVector4Transform(eye_pos_vec, eye_to_world);
-        XMStoreFloat4(&world_pos, world_pos_vec);
-        
-        // clip to the terrain region
-        if (world_pos.x >= -W/2 && world_pos.x <= W/2 
-        && world_pos.y >= 0 && world_pos.y <= L) {
-
-            // convert world pos to a texture position in the staging texture.
-            const float tex_x = (world_pos.x + W/2) / W;
-            const float tex_y = (world_pos.y) / L;
-            int ix = int(tex_x * (nx/4));
-            int iy = int(tex_y * (ny/4));
-            if (ix<0) ix=0;
-            if (iy<0) iy=0;
-            if (ix>nx/4-1) ix=nx/4-1;
-            if (iy>ny/4-1) iy=ny/4-1;
-
-            // lookup the "h" value at this point
-            const char *row_ptr = reinterpret_cast<const char*>(m.msr.pData) + iy * m.msr.RowPitch;
-            const float *col_ptr = reinterpret_cast<const float*>(row_ptr) + ix * 4;
-            const float avg_h = (*col_ptr) / 16.0f;
-
-            // lookup terrain height at this position
-            const float B = GetTerrainHeight(world_pos.x, world_pos.y);
-            const float w = B + avg_h;
-            
-            if (world_pos.z <= w) {
-                world_x = world_pos.x;
-                world_y = world_pos.y;
-                world_z = w;
-                depth = avg_h;
-
-                u = CalcU(avg_h, col_ptr[2]/16);
-                v = CalcU(avg_h, col_ptr[3]/16);
-                
-                found = true;
-            }
-        }
-    }
-
-    return found;
+    // Two ghost cells precede the physical grid. Read eta and both momenta
+    // from the same nearest solver cell as its cell-centered bed elevation.
+    const UINT ix = 2 + UINT(std::lround((double(world_x) / W + 0.5) * (nx-1)));
+    const UINT iy = 2 + UINT(std::lround(double(world_y) / L * (ny-1)));
+    const D3D11_BOX cell = {ix, iy, 0, ix+1, iy+1, 1};
+    context->CopySubresourceRegion(m_cursorStaging.get(), 0, 0, 0, 0,
+                                   m_psSimTexture[sim_idx].get(), 0, &cell);
+    MapTexture sample(*context, *m_cursorStaging);
+    const float* state = static_cast<const float*>(sample.msr.pData);
+    world_z = state[0];
+    bed = g_bottom[iy * (nx + 4) + ix].BA;
+    depth = std::max(0.0f, world_z - bed);
+    u = CalcU(depth, state[1]);
+    v = CalcU(depth, state[2]);
+    return true;
 }
 
 void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt)

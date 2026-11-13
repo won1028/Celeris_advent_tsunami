@@ -42,6 +42,7 @@
 #define ENGINE_HPP
 
 #include "settings.hpp"
+#include <utility>
 
 #include "coercri/dx11/core/com_ptr_wrapper.hpp"
 
@@ -120,6 +121,13 @@ private:
     void createTerrainTexture();
     void fillTerrainTexture();
     void fillTerrainTextureLite();
+    void prepareFaultMaps();
+    void applyDueRuptures(double time, int stateIndex);
+    std::vector<std::pair<double,std::string>> ruptureMaps;
+    size_t nextRupture = 0;
+    int ruptureEulerSteps = 0;
+    Coercri::ComPtrWrapper<ID3D11VertexShader> faultVertex;
+    Coercri::ComPtrWrapper<ID3D11PixelShader> faultApply;
     void createSimTextures(ResetType reset_type);
     void dumpInitialEtaToFile(const float* ic, int nx, int ny); // jewon log
 	void createTridiagonalCoefTextures();
@@ -337,3 +345,4 @@ public:
 };
 
 #endif
+

@@ -336,6 +336,7 @@ struct GaussianHumpSetting {
 };
 
 struct OkadaSetting {
+    double rupture_time_s = 0;
 	bool enabled;
 	double lon_deg;
 	double lat_deg;
@@ -409,6 +410,7 @@ struct InitSetting {
 	// Initial eta
 	GaussianHumpSetting gaussianHump;
 	bool okada_enabled;
+    bool okadaGpu = false;
 	std::vector<OkadaSetting> okada_faults;
 
 	//WaveMaker
@@ -558,3 +560,4 @@ void SetSettingMin(const char *name, float new_value);
 inline void SetSettingD(const char *name, double val) { SetSetting(name, float(val)); }
 
 #endif
+

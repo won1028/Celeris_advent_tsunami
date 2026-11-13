@@ -743,7 +743,12 @@ static void preprocessCornerBathymetry(int nx, int ny)
     buildRawBottomFromCorner(nx, ny);
 }
 
-void UpdateTerrainHeightfield(){
+void ReadTerrainSource()
+{
+    if (initSetting.rereadBathy) readBathymetry();
+}
+
+void UpdateTerrainHeightfield(bool sourceReady){
     if (!initSetting.rereadBathy) return;
     using namespace std;
 
@@ -760,7 +765,7 @@ void UpdateTerrainHeightfield(){
     // BY(i,j) = 0.5 * (B(i-1/2, j+1/2) + B(i+1/2, j+1/2))
     // BA(i,j) = 0.25 * (B(i-1/2, j-1/2) + B(i-1/2, j+1/2) + B(i+1/2, j-1/2) + B(i+1/2, j+1/2))
 
-    readBathymetry();
+    if (!sourceReady) ReadTerrainSource();
 
     L = GetSetting("valley_length");
     W = GetSetting("valley_width");

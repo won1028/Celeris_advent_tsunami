@@ -84,7 +84,25 @@ conditions (e.g. periodic exchange or sponge damping).
   adaptive, correction_steps and timesteps_per_frame as needed.
 * gaussian_hump: enabled, lon_deg, lat_deg, height_m, diameter_m.
 * deform: model = "Okada", enabled and fault_file. An enabled source reads
-  lon_deg,lat_deg,strike_deg,dip_deg,rake_deg,length_m,width_m,depth_m,slip_m.
+  rupture_time_s,lon_deg,lat_deg,strike_deg,dip_deg,rake_deg,length_m,width_m,depth_m,slip_m.
+  Omit rupture_time_s for instantaneous rupture at time zero. Times must be
+  nonnegative seconds from simulation start. backend = "gpu" (TOML default)
+  uses the Direct3D pixel shader. backend = "cpu" selects the double-precision
+  Okada reference. CML keeps its existing CPU initialization.
+  With a cold start the GPU writes one R32 displacement grid per CSV row to
+  bin/<case>_okada_<run>/fault_<1-based row>.bin beside the case. Each file
+  starts with OKD1 and two little-endian uint32 dimensions, followed by nx*ny
+  little-endian float metres (x fastest, southwest first, no ghost cells).
+  The t=0 source uses the initial wet mask. Later ruptures are added once on
+  the first completed step ending at or after the specified time, only where
+  the current water column is wet. The bed and momenta are preserved. Maps
+  due at the same step are summed before application. A hot start supplies
+  its own water state and skips the fault schedule.
+  To compare ports, run the same cold case twice with backend = "cpu" and
+  "gpu". Use [output.full] enabled = true, log_step = 1 and distinct output
+  basenames. Step 0 is the state entering the first solver step and step 1
+  is its completed output. Run python tools/compare_okada.py CPU_BASE GPU_BASE
+  using the actual snapshot prefixes (including any run suffix).
 * boundary.west/east/south/north: type, sea_level_m, width_cells. SineWave
   uses amplitude_m, period_s, direction_deg. IrregularWaves and
   UniformTimeSeries take a file path in the file key.
@@ -127,7 +145,7 @@ Additional CML-to-TOML settings
   model.exponential_moving_average_alpha.
 * Repeat [[solitary_waves]] for each solitaryWave. Specify height_m,
   direction_deg, x_m, y_m and optional length_m (CML default 1e30).
-* Instead of a fault CSV, repeat [[deform.faults]] using the same nine
+* Instead of a fault CSV, repeat [[deform.faults]] using the same
   keys as the CSV header. Keep deform.enabled = true to activate Okada.
 * gauges.coordinates = "grid" reads CSV columns "Gauge Name", "i", "j".
   i is the x/column and j the y/row; both include two leading ghost cells.
@@ -240,4 +258,5 @@ The four components are:
 
 Each source code file identifies clearly (at the top of the file)
 which licence applies to that file.
+
 

@@ -40,7 +40,8 @@
 
 #include "boost/scoped_array.hpp"
 
-void UpdateTerrainHeightfield();
+void ReadTerrainSource();
+void UpdateTerrainHeightfield(bool sourceReady = false);
 float GetTerrainHeight(float x, float y);  // does interpolation / clamping
 
 struct TerrainEntry {

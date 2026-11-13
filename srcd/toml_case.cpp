@@ -266,10 +266,15 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     require(!g.enabled || g.diameter_m>0,"Enabled Gaussian hump requires positive diameter_m");
     s.okada_enabled=c.value("deform.enabled",false);
     require(c.str("deform.model","Okada")=="Okada","Unknown deformation model");
+    const auto backend = c.str("deform.backend","gpu");
+    require(backend=="gpu" || backend=="cpu", "deform.backend must be gpu or cpu");
+    s.okadaGpu = backend=="gpu";
     auto faults=c.str("deform.fault_file");
     if(s.okada_enabled && !faults.empty()) {
         readCsv(resolve(file,faults),{"lon_deg","lat_deg","strike_deg","dip_deg","rake_deg","length_m","width_m","depth_m","slip_m"},[&](const Record& r){
             OkadaSetting f; f.enabled=true;
+            if (r.count("rupture_time_s")) f.rupture_time_s=numeric(r,"rupture_time_s");
+            require(f.rupture_time_s>=0, "Negative rupture_time_s");
             f.lon_deg=numeric(r,"lon_deg"); f.lat_deg=numeric(r,"lat_deg");
             f.strike_deg=numeric(r,"strike_deg"); f.dip_deg=numeric(r,"dip_deg"); f.rake_deg=numeric(r,"rake_deg");
             f.length_m=numeric(r,"length_m"); f.width_m=numeric(r,"width_m");
@@ -282,6 +287,8 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         require(faults.empty(), "Choose fault_file or [[deform.faults]]");
         OkadaSetting f;
         f.enabled = true;
+        f.rupture_time_s = row.number("rupture_time_s",0);
+        require(f.rupture_time_s>=0, "Negative rupture_time_s");
         f.lon_deg = row.number("lon_deg", 0); f.lat_deg = row.number("lat_deg", 0);
         f.strike_deg = row.number("strike_deg", 0); f.dip_deg = row.number("dip_deg", 90);
         f.rake_deg = row.number("rake_deg", 0); f.slip_m = row.number("slip_m", 0);

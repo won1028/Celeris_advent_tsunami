@@ -60,9 +60,9 @@ The case title is the TOML filename without its final extension. An older
 top-level name key is accepted and ignored.
 Relative inputs start at the TOML file's directory. Relative outputs use
 output.directory, which defaults to the TOML file's directory.
-Create parent directories before running and use separate names for inputs
-and outputs. New runs and resets reserve unused output names. If gauges.txt exists,
-the next run writes gauges(1).txt. Samples within a run share its file.
+Output directories are created as needed. Use separate names for inputs
+and outputs. New runs and resets reserve unused output names. If gauges_ts.csv
+exists, the next run writes gauges_ts(1).csv. Samples within a run share its file.
 Two ghost layers extend the nx by ny physical grid on every side.
 Initial state and cell-average bed elevations copy the nearest physical
 cell, including the corners. The solver then applies the selected boundary
@@ -99,45 +99,49 @@ conditions (e.g. periodic exchange or sponge damping).
   due at the same step are summed before application. A hot start supplies
   its own water state and skips the fault schedule.
   To compare ports, run the same cold case twice with backend = "cpu" and
-  "gpu". Use [output.full] enabled = true, log_step = 1 and distinct output
-  basenames. Step 0 is the state entering the first solver step and step 1
-  is its completed output. Run python tools/compare_okada.py CPU_BASE GPU_BASE
-  using the actual snapshot prefixes (including any run suffix).
+  "gpu". Use [eta_init] enabled = true and [output.full] enabled = true,
+  log_step = 1, and separate output directories or run suffixes. Step 0 is
+  the state entering the first solver step and step 1 is its completed output.
+  Run python tools/compare_okada.py CPU_BASE GPU_BASE with output_full
+  prefixes (including any run suffix) to compare the common saved steps.
 * boundary.west/east/south/north: type, sea_level_m, width_cells. SineWave
   uses amplitude_m, period_s, direction_deg. IrregularWaves and
   UniformTimeSeries take a file path in the file key.
 * gauges: locations_file has the columns "Gauge Name", "lon", "lat".
   CSV columns are matched by header, and may be reordered. Quoted names
   can contain commas or doubled quotes. A record occupies one line.
-  Stations appear on the map even with enabled = false. Each CSV row has
-  its own numeric ID, so duplicate display names remain distinct.
-  enabled, log_step and output_file control time-series recording.
-  The tab-separated gauge header is #, lon, lat, i, j, eta, u, v.
-  # is the zero-based station ID in input order. Coordinates are degrees
-  (-999 if unavailable). Eta is w minus still-water elevation in metres.
-  Velocities use the cursor's depth-regularized conversion in m/s.
-  GUI sorting does not change output order.
-  Gauge output i,j are zero-based physical indices (southwest = 0,0).
-  A legacy gauge explicitly sampling a ghost has an out-of-domain index.
-* output.full: output_file supplies a basename. Each sampled solver step
-  produces four scalar grids: <base>_<step>_w.cbf (surface elevation),
-  _hu.cbf, _hv.cbf (depth-integrated momenta) and _hc.cbf (scalar mass).
-  <base>.files.txt lists step, simulation seconds and snapshot prefix.
-  Time axes use <base>.time.txt and <base>.time-elapsed.txt. Gauge axes
-  use <gauge-file>.time.txt and <gauge-file>.time-elapsed.txt.
+  enabled = true and log_step select recording. gauges_ts.csv has header
+  time,timestep,<station names in input order>. Time is simulation seconds,
+  and each station column is signed eta in metres. A row is written at step
+  zero and at every log_step completed steps. GUI sorting does not change
+  the order. Stations may be displayed even when output is disabled.
+* output.full: enabled = true, log_step, huhv = true (default) select
+  output_full.csv with header x,y,eta,h,hu,hv. huhv = false selects
+  x,y,eta,h,u,v instead. x,y are zero-based physical indices, southwest
+  = 0,0; eta and h are metres, hu/hv are m^2/s, u/v are m/s using the
+  solver's depth-regularized velocity conversion. Each saved timestep
+  appends nx*ny rows, x fastest, from step zero and then every log_step.
+  output_full.index.csv maps each block to time,timestep,first_data_row,
+  row_count,nx,ny. first_data_row is zero-based, excluding the CSV header.
+  Old output_file keys for full-domain and gauge output are accepted but
+  ignored; the new filenames are fixed.
 * [eta_init] enabled = true (default) writes eta_init.cbf and eta_init.bin
-  for Okada cases before the first
-  solver step, after all zero-time faults have been applied. The CBF stores
-  signed displacement relative to still water (dry terrain is zero).
-  The binary uses CELINI01, uint32 nx, ny, float32 time=0, then interleaved
-  float32 displacement and water depth, without ghost cells.
+  at zero seconds for every initial condition, not just Okada. All zero-time
+  faults have already been applied. The CBF stores signed displacement
+  relative to still water (dry terrain is zero). The binary uses CELINI01,
+  uint32 nx, ny, float32 time=0, then interleaved float32 eta and water depth.
 * [eta_max] enabled = true (default) writes eta_max.bin (rolling checkpoint),
-  eta_max.cbf (max_w) and eta_max_h_at_max.cbf (depth at that maximum).
-  Both eta outputs use fixed names in output.directory and are independent
-  of output.ranges and output.full. Set enabled = false to disable either.
-  The old [max_eta] and output_prefix settings are no longer used. All snapshot
-  and peak CBFs have [nlon] nx, [nlat] ny, a separator and ny rows of nx
+  eta_max.cbf (signed maximum eta) and eta_max_h_at_max.cbf (depth at that
+  maximum). The GPU accumulation includes t=0 and every completed step,
+  including boundary effects and timed ruptures, regardless of log_step.
+  The binary uses CELMAX02, uint32 nx,ny, float32 time, then interleaved
+  float32 eta_max and h_at_max. Both eta outputs use fixed names in
+  output.directory and are independent of output.ranges and output.full.
+  Set enabled = false to disable either. The old [max_eta] is no longer used.
+  All eta CBFs have [nlon] nx, [nlat] ny, a separator and ny rows of nx
   values, ordered west to east and south to north without ghost cells.
+  eta = w - still_water_elevation_m; cells above still water that are dry
+  have zero eta, not the elevation of the land.
 * graphics and camera: see the example for colormap and grid settings.
   For a manual camera set camera.auto = false and specify x, y, z, pitch,
   yaw (angles in radians) and fov_deg.
@@ -168,12 +172,18 @@ Additional CML-to-TOML settings
   (omit .txt). The optional shared model/elapsed time axes are written at
   output.ranges.log_step, defaulting to gauges.log_step. Keep the same
   step for output.full, gauges and ranges to reproduce one CML cadence.
-* For each CML range, add [[output.ranges.regions]] with output_file, x_min,
-  y_min, x_max and y_max. Coordinates are inclusive texture indices
-  (0 through nx+3 or ny+3). Each rectangle has its own .time.txt and
-  .time-elapsed.txt alongside its data. Set output.ranges.enabled to activate the rectangles.
-  Legacy domain.hot_start_file, [full_domain] and [[output.ranges]] with
-  output.range_log_step also remain supported.
+* For each geographic range, add [[output.ranges.regions]] with output_file
+  (e.g. "sokcho.cbf"), lon_min, lon_max, lat_min and lat_max in degrees.
+  The selected cells are physical grid centres inside the inclusive bounds.
+  Bounds partly outside the domain are clipped; an empty intersection is
+  rejected. Longitude bounds must be ordered (no dateline-crossing interval).
+  Each saved step writes <stem>_<step>.cbf containing eta, and <stem>.index.csv
+  records time, step, actual file, zero-based start indices, dimensions and
+  geographic endpoints. Set output.ranges.enabled = true to activate.
+  Disabled geographic ranges may use placeholder bounds. Legacy x_min,
+  x_max, y_min, y_max are also accepted as inclusive physical texture indices
+  (2 through nx+1 or ny+1). Legacy domain.hot_start_file, [full_domain] and
+  [[output.ranges]] with output.range_log_step remain supported.
 * In [graphics], dissipationIntensity maps to show_dissipation,
   dissipation_threshold, whitewater_decay. drylandDepthOfInundation maps
   to inundation_auto, show_inundation, inundation_depth_m, inundation_max_m.
@@ -198,11 +208,11 @@ Example additions to a control.toml (illustrative values):
     log_step = 10
 
     [[output.ranges.regions]]
-    output_file = "section.txt"
-    x_min = 2
-    x_max = 20
-    y_min = 8
-    y_max = 8
+    output_file = "sokcho.cbf"
+    lon_min = 128.5
+    lon_max = 129.0
+    lat_min = 38.0
+    lat_max = 38.5
 
 
 Running a prebuilt executable

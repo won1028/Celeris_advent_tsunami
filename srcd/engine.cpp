@@ -675,9 +675,31 @@ namespace {
         return boundary.type == "Sponge" ? std::max(2, boundary.width) : boundary.width;
     }
 
+    // Create result directories lazily, including nested output paths.
+    void ensureOutputDirectory(const std::string& path)
+    {
+        if (path.empty()) return;
+        const DWORD attrs = GetFileAttributesA(path.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES) {
+            if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
+                throw std::runtime_error("Output path is not a directory: " + path);
+            return;
+        }
+        const auto slash = path.find_last_of("/\\");
+        if (slash != std::string::npos && slash > 0)
+            ensureOutputDirectory(path.substr(0,slash));
+        if (!CreateDirectoryA(path.c_str(),nullptr)) {
+            const DWORD actual = GetFileAttributesA(path.c_str());
+            if (actual == INVALID_FILE_ATTRIBUTES || !(actual & FILE_ATTRIBUTE_DIRECTORY))
+                throw std::runtime_error("Cannot create output directory: " + path);
+        }
+    }
+
     // Reserve all members of a result together, even for simultaneous runs.
     std::string reserveGroup(const std::string& stem, const std::vector<std::string>& endings)
     {
+        const auto slash = stem.find_last_of("/\\");
+        if (slash != std::string::npos) ensureOutputDirectory(stem.substr(0,slash));
         for (unsigned suffix = 0; ; ++suffix) {
             const std::string base = suffix ? stem + "(" + std::to_string(suffix) + ")" : stem;
             std::vector<std::string> reserved;
@@ -706,6 +728,7 @@ namespace {
     }
 
     std::map<std::string,std::string> runPaths;
+    std::map<std::string,std::uint64_t> outputRows;
     std::string runBase(const std::string& role, const std::string& stem, const std::vector<std::string>& endings)
     {
         const auto key = role + "|" + stem + "|" + endings.front();
@@ -731,32 +754,124 @@ namespace {
             << std::setprecision(9);
     }
 
-    std::string snapshotBase(const std::string& path)
+    // Signed water-surface displacement; dry terrain is not a wave.
+    float outputEta(float w, float bed)
     {
-        const auto stem = path.substr(0,path.size()-extensionOf(path).size());
-        return runBase("full",stem,{".time.txt",".time-elapsed.txt",".files.txt"});
+        return (bed < initSetting.stillWaterElevation || w > bed)
+            ? w - initSetting.stillWaterElevation : 0.0f;
     }
 
-    void writeSnapshot(const std::string& path, int step, float time, MapTexture& m, int nx, int ny)
+    std::string csvField(const std::string& value)
     {
-        const auto base = snapshotBase(path);
-        const std::vector<std::string> endings{"_w.cbf","_hu.cbf","_hv.cbf","_hc.cbf"};
-        const auto frame = reserveGroup(base + "_" + std::to_string(step), endings);
-        for (int k = 0; k < 4; ++k) {
-            std::ofstream out(frame + endings[k]);
-            cbfHeader(out,nx,ny);
-            for (int j = 0; j < ny; ++j) {
-                const auto row = reinterpret_cast<const float*>(static_cast<const char*>(m.msr.pData)
-                                 + size_t(j+2)*m.msr.RowPitch) + 8;
-                for (int i = 0; i < nx; ++i) out << row[4*i+k] << (i+1 == nx ? '\n' : '\t');
-            }
-            out.close();
-            if (!out) throw std::runtime_error("Cannot write snapshot: " + frame + endings[k]);
+        std::string result = "\"";
+        for (char c : value) {
+            if (c == '"') result += '"';
+            result += c;
         }
-        std::ofstream index(base + ".files.txt",std::ios::app);
-        index << step << "\t" << std::setprecision(9) << time << "\t" << frame << "\n";
+        return result + '"';
+    }
+
+    const float* mappedCell(const MapTexture& map, int i, int j)
+    {
+        const char* row = static_cast<const char*>(map.msr.pData) + size_t(j)*map.msr.RowPitch;
+        return reinterpret_cast<const float*>(row) + 4*i;
+    }
+
+    // Keep exactly six requested columns; the sidecar identifies the row block
+    // for each simulation time. first_data_row is zero-based, excluding header.
+    void writeFullCsv(const std::string& path, int step, float time,
+                      const MapTexture& map, int nx, int ny)
+    {
+        const auto stem = path.substr(0,path.size()-extensionOf(path).size());
+        const auto base = runBase("full",stem,{".csv",".index.csv"});
+        auto& first = outputRows[base];
+        std::ofstream out(base + ".csv",std::ios::app);
+        if (!out) throw std::runtime_error("Cannot open " + base + ".csv");
+        if (first == 0)
+            out << (initSetting.fullDomainHuHv ? "x,y,eta,h,hu,hv\n" : "x,y,eta,h,u,v\n");
+        out << std::setprecision(9);
+        for (int j=2;j<=ny+1;++j) for (int i=2;i<=nx+1;++i) {
+            const float* p = mappedCell(map,i,j);
+            const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
+            const float h = std::max(0.0f,p[0]-bed);
+            const float a = initSetting.fullDomainHuHv ? p[1] : CalcU(h,p[1]);
+            const float b = initSetting.fullDomainHuHv ? p[2] : CalcU(h,p[2]);
+            out << i-2 << ',' << j-2 << ',' << outputEta(p[0],bed) << ','
+                << h << ',' << a << ',' << b << '\n';
+        }
+        out.close();
+        if (!out) throw std::runtime_error("Cannot finish " + base + ".csv");
+        std::ofstream index(base + ".index.csv",std::ios::app);
+        if (!index) throw std::runtime_error("Cannot open " + base + ".index.csv");
+        if (first == 0) index << "time,timestep,first_data_row,row_count,nx,ny\n";
+        const std::uint64_t count = std::uint64_t(nx)*ny;
+        index << std::setprecision(9) << time << ',' << step << ',' << first << ','
+              << count << ',' << nx << ',' << ny << '\n';
         index.close();
-        if (!index) throw std::runtime_error("Cannot write snapshot index: " + base);
+        if (!index) throw std::runtime_error("Cannot finish " + base + ".index.csv");
+        first += count;
+    }
+
+    void writeRangeCbf(const Range& range, int region, int step, float time,
+                       const MapTexture& map, int nx)
+    {
+        const auto stem = range.name.substr(0,range.name.size()-extensionOf(range.name).size());
+        const auto base = runBase("range"+std::to_string(region),stem,{".index.csv"});
+        const auto path = reserveGroup(base+"_"+std::to_string(step),{".cbf"})+".cbf";
+        const int x0=range.bottomLeft.x,y0=range.bottomLeft.y;
+        const int x1=range.topRight.x,y1=range.topRight.y;
+        std::ofstream out(path);
+        if (!out) throw std::runtime_error("Cannot open "+path);
+        cbfHeader(out,x1-x0+1,y1-y0+1);
+        for (int j=y0;j<=y1;++j) for (int i=x0;i<=x1;++i) {
+            const float* p=mappedCell(map,i,j);
+            const float bed=g_bottom[size_t(j)*(nx+4)+i].BA;
+            out << outputEta(p[0],bed) << (i==x1 ? '\n' : '\t');
+        }
+        out.close();
+        if (!out) throw std::runtime_error("Cannot finish "+path);
+        std::ofstream index(base+".index.csv",std::ios::app|std::ios::ate);
+        if (!index) throw std::runtime_error("Cannot open "+base+".index.csv");
+        if (index.tellp()==std::streampos(0))
+            index << "time,timestep,file,x_start,y_start,nx,ny,lon_start,lat_start,lon_end,lat_end\n";
+        double lon0=0,lat0=0,lon1=0,lat1=0;
+        const bool geo=TerrainGetCellLonLat(x0,y0,lon0,lat0) &&
+                       TerrainGetCellLonLat(x1,y1,lon1,lat1);
+        index << std::setprecision(17) << time << ',' << step << ',' << csvField(path)
+              << ',' << x0-2 << ',' << y0-2 << ',' << x1-x0+1 << ',' << y1-y0+1 << ',';
+        if (geo) index << lon0 << ',' << lat0 << ',' << lon1 << ',' << lat1;
+        else index << ",,,";
+        index << '\n';
+        index.close();
+        if (!index) throw std::runtime_error("Cannot finish "+base+".index.csv");
+    }
+
+    // Intersect requested geographic bounds with physical grid centres.
+    void resolveGeographicRanges()
+    {
+        const int nx=GetIntSetting("mesh_size_x"),ny=GetIntSetting("mesh_size_y");
+        for (int r=0;r<initSetting.countOfRanges;++r) {
+            auto& range=initSetting.logRange[r];
+            if (!range.geographic) continue;
+            double west,south,east,north;
+            if (!TerrainGetCellLonLat(2,2,west,south) ||
+                !TerrainGetCellLonLat(nx+1,ny+1,east,north) || east==west || north==south)
+                throw std::runtime_error("Geographic ranges require domain lon/lat coordinates");
+            auto bounds=[](double a,double b,double start,double end,int n) {
+                const double p=(a-start)/(end-start)*(n-1);
+                const double q=(b-start)/(end-start)*(n-1);
+                const double lo=std::max(0.0,std::min(p,q)-1e-7);
+                const double hi=std::min(double(n-1),std::max(p,q)+1e-7);
+                if (lo>hi || std::ceil(lo)>std::floor(hi))
+                    throw std::runtime_error("Output range contains no physical grid centres");
+                return std::make_pair(2+int(std::ceil(lo)),2+int(std::floor(hi)));
+            };
+            const double shift=360.0*std::round(((west+east)-(range.lonMin+range.lonMax))/720.0);
+            const auto x=bounds(range.lonMin+shift,range.lonMax+shift,west,east,nx);
+            const auto y=bounds(range.latMin,range.latMax,south,north,ny);
+            range.bottomLeft=Point(x.first,y.first);
+            range.topRight=Point(x.second,y.second);
+        }
     }
 
 	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, int step, bool gaugesDue, bool domainDue, bool rangesDue, bool sharedAxisDue)
@@ -774,8 +889,8 @@ namespace {
         std::string gaugeFile;
         if (gaugesDue && initSetting.countOfGauges) {
             gaugeFile = logOutput("gauges",toml ? initSetting.gaugeOutput :
-                initSetting.logPath + "/" + initSetting.gaugesFilename + ".txt",toml);
-            if (toml) writeTimes(gaugeFile + ".time");
+                initSetting.logPath + "/" + initSetting.gaugesFilename + ".txt",false);
+            // TOML gauge time and step are columns of the CSV itself.
         }
         if (!toml || sharedAxisDue) {
             const auto prefix = toml ? initSetting.sharedTimePrefix : initSetting.logPath + "/" + initSetting.timeAxisFilename;
@@ -826,8 +941,11 @@ namespace {
 			const Range& range = rectangle(r);
             const auto path = rangePath(range);
             if (range.fullDomain) {
-                writeSnapshot(path,step,total_time,m,nx,ny);
-                writeTimes(snapshotBase(path) + ".time");
+                writeFullCsv(path,step,total_time,m,nx,ny);
+                continue;
+            }
+            if (toml) {
+                writeRangeCbf(range,r,step,total_time,m,nx);
                 continue;
             }
             const auto fileName = logOutput("range" + std::to_string(r),path,toml);
@@ -852,6 +970,25 @@ namespace {
         const auto& fileName = gaugeFile;
         std::ofstream myfile(fileName, std::ios::app | std::ios::ate);
         if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
+        if (toml) {
+            if (myfile.tellp() == std::streampos(0)) {
+                myfile << "time,timestep";
+                for (int g=0;g<count;++g)
+                    myfile << ',' << csvField(initSetting.gaugeNames.at(g));
+                myfile << '\n';
+            }
+            myfile << std::setprecision(9) << total_time << ',' << step;
+            for (int g=0;g<count;++g) {
+                const int j=initSetting.logGauges[g].x,i=initSetting.logGauges[g].y;
+                const float* p=mappedCell(m,packed?g:i,packed?0:j);
+                const float bed=g_bottom[size_t(j)*(nx+4)+i].BA;
+                myfile << ',' << outputEta(p[0],bed);
+            }
+            myfile << '\n';
+            myfile.close();
+            if (!myfile) throw std::runtime_error("Cannot finish " + fileName);
+            return;
+        }
         if (myfile.tellp() == std::streampos(0)) myfile << "#\tlon\tlat\ti\tj\teta\tu\tv\n";
         myfile << std::setprecision(9);
         for (int g = 0; g < count; ++g) {
@@ -1085,12 +1222,14 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
 {
     if (haveMaxWave || maxWaveDirty) dumpMaxWaveToFile();
     runPaths.clear();
+    outputRows.clear();
     haveMaxWave = false;
     maxWaveDirty = false;
     createMeshBuffers();
     createSimBuffers();
     createTerrainTexture();
     fillTerrainTextureLite();
+    if (initSetting.tomlCase) resolveGeographicRanges();
 	//ST_: I added createShadersAndInputLayout to make all the shaders each time we remesh. 
 	createShadersAndInputLayout();
 	createSimTextures(reset_type);
@@ -1272,8 +1411,7 @@ void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
             const float h = std::max(0.0f, w - bed);
             // Preserve the signed displacement on initially wet cells; do not
             // confuse the elevation of dry terrain with a surface disturbance.
-            const float eta = (bed < initSetting.stillWaterElevation || h > 0.0f)
-                ? w - initSetting.stillWaterElevation : 0.0f;
+            const float eta = outputEta(w,bed);
             row[2 * i] = eta;
             row[2 * i + 1] = h;
             cbf << eta << (i + 1 == nx ? '\n' : '\t');
@@ -1287,6 +1425,23 @@ void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
     grid.publish();
 }
 
+void ShallowWaterEngine::accumulateMaxEta(int stateIndex)
+{
+    const int nx=GetIntSetting("mesh_size_x"),ny=GetIntSetting("mesh_size_y");
+    context->ClearState();
+    ID3D11ShaderResourceView* inputs[]={m_psSimTextureView[stateIndex].get(),m_psBottomTextureView.get()};
+    context->PSSetShaderResources(0,2,inputs);
+    ID3D11ShaderResourceView* previous=m_psSimTextureView[TEMPT_STATE].get();
+    context->PSSetShaderResources(17,1,&previous);
+    ID3D11Buffer* cst=m_psSimConstantBuffer.get();
+    context->PSSetConstantBuffers(0,1,&cst);
+    drawFaultPass(context,nx+4,ny+4,peakVertex.get(),peakPixel.get(),
+                  m_psSimRenderTargetView[TEMPT_PREV].get());
+    context->ClearState();
+    context->CopyResource(m_psSimTexture[TEMPT_STATE].get(),m_psSimTexture[TEMPT_PREV].get());
+    maxWaveDirty=true;
+}
+
 void ShallowWaterEngine::writeMaxWaveCheckpoint()
 {
     ID3D11Texture2D* peaks = m_psSimTexture[TEMPT_STATE].get();
@@ -1296,7 +1451,7 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
     PendingOutput file(maxWaveBase() + ".bin");
     std::ofstream out(file.temp, std::ios::binary | std::ios::trunc);
     if (!out) throw std::runtime_error("Cannot open " + file.temp);
-    out.write("CELMAX01", 8);
+    out.write("CELMAX02", 8);
     out.write(reinterpret_cast<const char*>(dims), sizeof dims);
     out.write(reinterpret_cast<const char*>(&total_time), sizeof total_time);
     context->CopyResource(m_psFullSizeStagingTexture.get(), peaks);
@@ -1323,7 +1478,7 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
 
 void ShallowWaterEngine::dumpMaxWaveToFile()
 {
-    if (!haveMaxWave && !maxWaveDirty) return; // closed before the first step
+    if (!haveMaxWave && !maxWaveDirty) return; // maximum output disabled
     if (maxWaveDirty) writeMaxWaveCheckpoint();
 
     const std::string base = maxWaveBase();
@@ -1336,7 +1491,7 @@ void ShallowWaterEngine::dumpMaxWaveToFile()
     in.read(reinterpret_cast<char*>(&savedTime), sizeof savedTime);
     D3D11_TEXTURE2D_DESC desc;
     m_psSimTexture[TEMPT_STATE].get()->GetDesc(&desc);
-    if (!in || std::memcmp(magic, "CELMAX01", 8) ||
+    if (!in || std::memcmp(magic, "CELMAX02", 8) ||
         dims[0] != desc.Width-4 || dims[1] != desc.Height-4 || savedTime != total_time)
         throw std::runtime_error("Invalid max-wave checkpoint: " + base + ".bin");
 
@@ -1448,10 +1603,12 @@ void ShallowWaterEngine::timestep()
 	*/
 	//timer->sleepMsec(1000.0f*myDelay);
 	
-    if (timestep_count == 1 && initSetting.fullDomainLog) {
+    if (timestep_count == 1 && total_time == 0 && initSetting.tomlCase &&
+        (initSetting.fullDomainLog || initSetting.doLog || initSetting.countOfRanges>0)) {
         st_DumpToFile(context,m_psFullSizeStagingTexture.get(),m_psSimTexture[sim_idx].get(),
-                      nullptr,GetIntSetting("mesh_size_x"),GetIntSetting("mesh_size_y"),
-                      0,0,false,true,false,false);
+                      m_gaugeStaging.get(),GetIntSetting("mesh_size_x"),GetIntSetting("mesh_size_y"),
+                      0,0,initSetting.doLog,initSetting.fullDomainLog,
+                      initSetting.countOfRanges>0,false);
     }
     // Get some resource pointers
     ID3D11Buffer * cst_buf = m_psSimConstantBuffer.get();
@@ -1481,7 +1638,6 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[17].get(); // SOON
 	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[18].get(); // SOON
 	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[19].get(); // SOON
-	ID3D11ShaderResourceView* tempt_tex = m_psSimTextureView[TEMPT_PREV].get(); // SOON
 
 	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[1 - sim_idx].get();
 	ID3D11RenderTargetView * old_state_or_h_target = m_psSimRenderTargetView[sim_idx].get();
@@ -1506,7 +1662,6 @@ void ShallowWaterEngine::timestep()
 	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[17].get(); // SOON
 	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[18].get(); // SOON
 	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[19].get(); // SOON
-	ID3D11RenderTargetView* tempt_target = m_psSimRenderTargetView[20].get(); // SOON
 
     // Common Settings
     
@@ -1627,8 +1782,6 @@ void ShallowWaterEngine::timestep()
 
 	context->PSSetShader(m_psSimPixelShader[3].get(), 0, 0);
 
-	context->CopyResource(m_psSimTexture[TEMPT_PREV].get(),
-                      m_psSimTexture[TEMPT_STATE].get()); // jewon for hmax
 
 	context->Draw(6, 0);
 
@@ -1645,8 +1798,8 @@ void ShallowWaterEngine::timestep()
 
     context->PSSetShaderResources(0, 1, &pNULL); // unbind new_state_or_h_target so we can set it as output.
 
-	ID3D11RenderTargetView * p3_tgt[] = { new_state_or_h_target, scratch_gradients_target, F_G_star_scratch_gradients_target, tempt_target}; // SOON 
-	context->OMSetRenderTargets(4, &p3_tgt[0], 0);
+	ID3D11RenderTargetView * p3_tgt[] = { new_state_or_h_target, scratch_gradients_target, F_G_star_scratch_gradients_target}; // SOON 
+	context->OMSetRenderTargets(3, &p3_tgt[0], 0);
 	context->PSSetShader(m_psSimPixelShader[2].get(), 0, 0);
 
 	//TODO: remove these, taking care if they are used anywhere else.
@@ -1685,7 +1838,6 @@ void ShallowWaterEngine::timestep()
 	context->PSSetShaderResources(14, 1, &xfluxG_tex); // SOON
 	context->PSSetShaderResources(15, 1, &yfluxG_tex); // SOON
 	context->PSSetShaderResources(16, 1, &dt_local_tex); // SOON
-	context->PSSetShaderResources(17, 1, &tempt_tex); // SOON
 	context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 	if(timeScheme == corrector)
 	{
@@ -2119,8 +2271,8 @@ void ShallowWaterEngine::timestep()
 
     vert_buf = m_psSimVertexBuffer11.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, c_target, normal_target, auxiliary2_target, dxdynew_target, tempt_target}; // SOON
-	context->OMSetRenderTargets(8, &p1_tgt[0], 0); // SOON
+	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, c_target, normal_target, auxiliary2_target, dxdynew_target}; // SOON
+	context->OMSetRenderTargets(7, &p1_tgt[0], 0); // SOON
 	context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
     context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
     context->PSSetShaderResources(1, 1, &bottom_tex);
@@ -2163,6 +2315,7 @@ void ShallowWaterEngine::timestep()
 	{
         const float stepEnd = total_time + current_timestep;
         applyDueRuptures(stepEnd,1-sim_idx);
+        if (initSetting.saveMaxWave) accumulateMaxEta(1-sim_idx);
 		//// Dumping to file ////
 		const bool gaugesDue = initSetting.doLog && timestep_count % initSetting.logStep == 0;
         const bool domainDue = initSetting.fullDomainLog && timestep_count % initSetting.fullDomainStep == 0;
@@ -2201,7 +2354,6 @@ void ShallowWaterEngine::timestep()
 	}
 	// Swap buffers.
 	sim_idx = 1 - sim_idx;
-    maxWaveDirty = initSetting.saveMaxWave;
     if (maxWaveDirty && (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000)) {
         writeMaxWaveCheckpoint();
     }
@@ -3043,6 +3195,10 @@ void ShallowWaterEngine::createShadersAndInputLayout()
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass2", m_psSimPixelShader[1]);
 	CreatePixelShader(device, compute_hlsl.c_str(), "Pass2A", m_psSimPixelShader[3]); // SOON
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass3Predictor", m_psSimPixelShader[2]);
+    if (initSetting.saveMaxWave) {
+        CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", bytecode, peakVertex);
+        CreatePixelShader(device, compute_hlsl.c_str(), "PeakUpdate", peakPixel);
+    }
 	
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
 	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader);
@@ -3870,7 +4026,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	fileIn.close();
 
     // Record the actual initial state before any solver step modifies it.
-    if (initSetting.saveInitialEta && initSetting.okada_enabled && !initSetting.okada_faults.empty())
+    if (initSetting.saveInitialEta)
         dumpInitialEtaToFile(&ic[0], nx, ny);
 
     D3D11_SUBRESOURCE_DATA sd;
@@ -3890,6 +4046,20 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                       &m_psSimRenderTargetView[i]);
     }
 
+    // The first two textures already contain the actual initial state.
+    // Reuse the CPU buffer to seed the peak with t=0 (including lows).
+    if (initSetting.saveMaxWave) {
+        for (int j=0;j<ny+4;++j) for (int i=0;i<nx+4;++i) {
+            const size_t cell=size_t(j)*(nx+4)+i;
+            const float w=ic[4*cell], bed=g_bottom[cell].BA;
+            ic[4*cell]=outputEta(w,bed);
+            ic[4*cell+1]=std::max(0.0f,w-bed);
+            ic[4*cell+2]=ic[4*cell+3]=0.0f;
+        }
+        context->UpdateSubresource(m_psSimTexture[TEMPT_STATE].get(),0,nullptr,
+                                   &ic[0],sd.SysMemPitch,0);
+        maxWaveDirty=true;
+    }
 
 	if (initSetting.isBoussinesq) { // jewon removeing SRV RTV for boussinesq shaders
 //// Initializing right hand side (RHS)	

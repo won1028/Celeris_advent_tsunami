@@ -1110,46 +1110,6 @@ int ShallowWaterEngine::st_getCountOfMatrices(int n){   //returns the number of 
 	return countOfMatrices;
 }
 
-void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny) // jewon log
-{
-    std::string fileName = initSetting.logPath + "/initial_eta.txt";
-    std::ofstream myfile(fileName.c_str(), std::ios::out);
-
-    if (!myfile.is_open()) {
-        return;
-    }
-
-    myfile << "[nx] " << nx << "\n";
-    myfile << "[ny] " << ny << "\n";
-    myfile << "\n";
-    myfile << "# i\tj\teta_surface\tw\th\tB\tlon\tlat\n";
-
-    for (int j = 2; j < ny + 2; ++j) {
-        for (int i = 2; i < nx + 2; ++i) {
-            const int idx = ((j * (nx + 4)) + i) * 4;
-
-            const float w = ic[idx + 0];
-            const float B = g_bottom[(nx + 4) * j + i].BA;
-
-            const float h = w - B;
-            const float eta_surface = w - initSetting.stillWaterElevation;
-
-            double lon_deg = -999.0;
-            double lat_deg = -999.0;
-            TerrainGetCellLonLat(i, j, lon_deg, lat_deg);
-
-            myfile << i << "\t"
-                   << j << "\t"
-                   << eta_surface << "\t"
-                   << w << "\t"
-                   << h << "\t"
-                   << B << "\t"
-                   << lon_deg << "\t"
-                   << lat_deg << "\n";
-        }
-    }
-}
-
 // void ShallowWaterEngine::dumpBathymetryToFile()
 // {
 // 	const int nx = GetIntSetting("mesh_size_x");
@@ -1260,11 +1220,17 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 namespace {
 std::string requestedMaxWaveBase()
 {
-    if (initSetting.tomlCase) return initSetting.maxWavePrefix;
+    if (initSetting.tomlCase) {
+        // Migrate existing cases that explicitly used the old default name.
+        const std::string& path = initSetting.maxWavePrefix;
+        const size_t name = path.find_last_of("/\\") + 1;
+        if (path.substr(name) == "max_wave") return path.substr(0, name) + "eta_max";
+        return path;
+    }
     if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
-        return initSetting.logPath + "/max_wave";
+        return initSetting.logPath + "/eta_max";
     const std::string& path = initSetting.initCMLName;
-    return path.substr(0, path.find_last_of("/\\") + 1) + "max_wave";
+    return path.substr(0, path.find_last_of("/\\") + 1) + "eta_max";
 }
 
 std::string maxWaveBase()
@@ -1284,6 +1250,48 @@ public:
     }
     const std::string destination, temp;
 };
+}
+
+// Save the final cold-start state after all t=0 sources have been added.
+void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
+{
+    const std::string maxBase = requestedMaxWaveBase();
+    const std::string stem = maxBase.substr(0, maxBase.find_last_of("/\\") + 1) + "eta_init";
+    const std::string base = runBase("initial_eta", stem, {".bin", ".cbf"});
+    PendingOutput binary(base + ".bin"), grid(base + ".cbf");
+    std::ofstream out(binary.temp, std::ios::binary | std::ios::trunc);
+    std::ofstream cbf(grid.temp);
+    if (!out || !cbf) throw std::runtime_error("Cannot open initial eta output: " + base);
+
+    const std::uint32_t dims[2] = {static_cast<std::uint32_t>(nx), static_cast<std::uint32_t>(ny)};
+    const float time = 0.0f;
+    out.write("CELINI01", 8);
+    out.write(reinterpret_cast<const char*>(dims), sizeof dims);
+    out.write(reinterpret_cast<const char*>(&time), sizeof time);
+    cbfHeader(cbf, dims[0], dims[1]);
+
+    std::vector<float> row(2 * size_t(nx));
+    for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+            const size_t cell = size_t(j + 2) * (nx + 4) + i + 2;
+            const float w = ic[4 * cell];
+            const float bed = g_bottom[cell].BA;
+            const float h = std::max(0.0f, w - bed);
+            // Preserve the signed displacement on initially wet cells; do not
+            // confuse the elevation of dry terrain with a surface disturbance.
+            const float eta = (bed < initSetting.stillWaterElevation || h > 0.0f)
+                ? w - initSetting.stillWaterElevation : 0.0f;
+            row[2 * i] = eta;
+            row[2 * i + 1] = h;
+            cbf << eta << (i + 1 == nx ? '\n' : '\t');
+        }
+        out.write(reinterpret_cast<const char*>(row.data()), row.size() * sizeof(float));
+    }
+    out.close();
+    cbf.close();
+    if (!out || !cbf) throw std::runtime_error("Cannot finish initial eta output: " + base);
+    binary.publish();
+    grid.publish();
 }
 
 void ShallowWaterEngine::writeMaxWaveCheckpoint()
@@ -3868,7 +3876,9 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 	fileIn.close();
 
-	// dumpInitialEtaToFile(&ic[0], nx, ny); // jewon log
+    // Record the actual initial state before any solver step modifies it.
+    if (initSetting.okada_enabled && !initSetting.okada_faults.empty())
+        dumpInitialEtaToFile(&ic[0], nx, ny);
 
     D3D11_SUBRESOURCE_DATA sd;
     memset(&sd, 0, sizeof(sd));

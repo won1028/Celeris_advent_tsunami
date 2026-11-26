@@ -1220,13 +1220,6 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 namespace {
 std::string requestedMaxWaveBase()
 {
-    if (initSetting.tomlCase) {
-        // Migrate existing cases that explicitly used the old default name.
-        const std::string& path = initSetting.maxWavePrefix;
-        const size_t name = path.find_last_of("/\\") + 1;
-        if (path.substr(name) == "max_wave") return path.substr(0, name) + "eta_max";
-        return path;
-    }
     if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
         return initSetting.logPath + "/eta_max";
     const std::string& path = initSetting.initCMLName;
@@ -3877,7 +3870,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	fileIn.close();
 
     // Record the actual initial state before any solver step modifies it.
-    if (initSetting.okada_enabled && !initSetting.okada_faults.empty())
+    if (initSetting.saveInitialEta && initSetting.okada_enabled && !initSetting.okada_faults.empty())
         dumpInitialEtaToFile(&ic[0], nx, ny);
 
     D3D11_SUBRESOURCE_DATA sd;

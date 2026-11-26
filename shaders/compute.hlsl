@@ -902,6 +902,27 @@ static const float WEBGPU_MIN_DEPTH = 0.005f;
 static const float WEBGPU_DELTA = min(WEBGPU_MIN_DEPTH, WEBGPU_BASE_DEPTH / 5000.0f);
 static const float WEBGPU_EPSILON = WEBGPU_DELTA * WEBGPU_DELTA;
 
+// Common interface bed for both adjacent cells. At a dry front, prevent
+// a dry high cell from supplying artificial face water over a lower bed.
+// In the fully wet region, preserve the original staggered face bed.
+float WebInterfaceBed(float faceBed,float bedA,float bedB,float wA,float wB)
+{
+    if (wA-bedA<=WEBGPU_DELTA) faceBed=max(faceBed,bedA);
+    if (wB-bedB<=WEBGPU_DELTA) faceBed=max(faceBed,bedB);
+    return faceBed;
+}
+
+float4 WebInterfaceBeds(float3 bottom,float4 adjacentBeds,float4 adjacentW,
+                        float centreW,float southFace,float westFace)
+{
+    const float4 face=float4(bottom.r,bottom.g,southFace,westFace);
+    return float4(
+        WebInterfaceBed(face.r,bottom.b,adjacentBeds.r,centreW,adjacentW.r),
+        WebInterfaceBed(face.g,bottom.b,adjacentBeds.g,centreW,adjacentW.g),
+        WebInterfaceBed(face.b,bottom.b,adjacentBeds.b,centreW,adjacentW.b),
+        WebInterfaceBed(face.a,bottom.b,adjacentBeds.a,centreW,adjacentW.a));
+}
+
 float2 WebReconstruct(float a, float b, float c, float theta2, float distance)
 {
     // Physical-distance limiter: same uniform-grid reconstruction as WGSL.
@@ -948,8 +969,12 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
     const float ramp=saturate(wetdry/(0.02f*WEBGPU_BASE_DEPTH));
     const float theta2=lerp(2.0f,TWO_THETA,ramp);
-    const float4 bedFace=float4(bottom.r,bottom.g,txBottom.Load(idx-N).r,txBottom.Load(idx-E).g);
-    const float4 w=WebFaces(south,north,west,east,here,0,theta2,dx,dy);
+    const float4 adjacentW=float4(north.r,east.r,south.r,west.r);
+    const float4 bedFace=WebInterfaceBeds(bottom,beds,adjacentW,here.r,
+                                          txBottom.Load(idx-N).r,txBottom.Load(idx-E).g);
+    float4 w=WebFaces(south,north,west,east,here,0,theta2,dx,dy);
+    // A dry cell has no reconstructed water wedge from its bed elevation.
+    if (here.r-bottom.b<=WEBGPU_DELTA) w=here.rrrr;
     const float4 hu=WebFaces(south,north,west,east,here,1,theta2,dx,dy);
     const float4 hv=WebFaces(south,north,west,east,here,2,theta2,dx,dy);
     const float4 hc=WebFaces(south,north,west,east,here,3,theta2,dx,dy);
@@ -1140,7 +1165,7 @@ PASS_2_OUTPUT Pass2Legacy( VS_OUTPUT input )
     return output;
 }
 
-// WebGPU Pass2: advective central-upwind flux with shoreline mass-jump suppression.
+// WebGPU wet/dry central-upwind flux + original conservative pressure flux.
 PASS_2_OUTPUT Pass2(VS_OUTPUT input)
 {
     if (isBoussinesq != 0) return Pass2Legacy(input);
@@ -1166,7 +1191,11 @@ PASS_2_OUTPUT Pass2(VS_OUTPUT input)
         output.xflux[k]=NumericalFlux(ap,am,ue*rightX[k],u.g*leftX[k],jumpX[k]);
         output.yflux[k]=NumericalFlux(bp,bm,vn*rightY[k],v.r*leftY[k],jumpY[k]);
     }
-    // Pressure gradient is handled in Pass3; split gravity fluxes are unused.
+    // Retain the conservative hydrostatic pressure flux. The advective
+    // flux above already contains the complete central-upwind state jump,
+    // so the pressure-only flux must NOT add a second dissipative jump.
+    output.xfluxG.g=NumericalFlux(ap,am,half_g*he*he,half_g*h.g*h.g,0.0f);
+    output.yfluxG.b=NumericalFlux(bp,bm,half_g*hn*hn,half_g*h.r*h.r,0.0f);
     const float4 aux=txAuxiliary2.Load(idx);
     output.auxiliary=float4(aux.r,0,aux.b,aux.a*pow(abs(whiteWaterDecayRate),dt));
     return output;
@@ -1495,8 +1524,10 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	}
 
 	const float h = max(0, in_state_here.r - B_here.b);
-	const float hx = use_bouss ? txDXDYnew.Load(idx).b : h;
-	const float hy = use_bouss ? txDXDYnew.Load(idx).a : h;
+    // Pass1 packs the mean reconstructed face depths in .zw. For NLSW
+    // dx/dy are the full cell widths, not the former subcell widths.
+    const float hx = txDXDYnew.Load(idx).b;
+    const float hy = txDXDYnew.Load(idx).a;
 
 	const float4 metric_here = txMetric.Load(idx);
 	const float coslat = metric_here.r;
@@ -1714,29 +1745,21 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
             dry.F_G_star.a=time_now;
             return dry;
         }
-        const float4 hm=min(h,hn);
-        float sx=0.5f*(neighbourW.g-neighbourW.a)*one_over_dx_sph;
-        float sy=0.5f*(neighbourW.r-neighbourW.b)*one_over_dy;
-        if (hm.g<=WEBGPU_DELTA && hm.a<=WEBGPU_DELTA) sx=0;
-        else if (hm.g<=WEBGPU_DELTA) sx=(in_state_here.r-neighbourW.a)*one_over_dx_sph;
-        else if (hm.a<=WEBGPU_DELTA) sx=(neighbourW.g-in_state_here.r)*one_over_dx_sph;
-        if (hm.r<=WEBGPU_DELTA && hm.b<=WEBGPU_DELTA) sy=0;
-        else if (hm.r<=WEBGPU_DELTA) sy=(in_state_here.r-neighbourW.b)*one_over_dy;
-        else if (hm.b<=WEBGPU_DELTA) sy=(neighbourW.r-in_state_here.r)*one_over_dy;
-
-        // Upstream scaled friction regularization; keep the existing spherical
-        // metric formulation and Coriolis switch unchanged in this trial.
-        const float scaled=h/WEBGPU_BASE_DEPTH;
-        const float hh=scaled*scaled, h4=hh*hh;
-        const float invH2=2.0f*hh/(h4+max(h4,1.0e-6f))/(WEBGPU_BASE_DEPTH*WEBGPU_BASE_DEPTH);
-        const float f=isManning!=0?g*friction*friction*pow(1.0f/max(h,WEBGPU_DELTA),1.0f/3.0f):friction;
-        const float drag=min(f,0.5f)*length(in_state_here.gb)*invH2;
+        // Conservative pressure flux + separate bed-slope source, using
+        // exactly the interface beds and reconstructed depths of Pass1.
+        // Clipping the source bed at the centre surface makes a dry face
+        // contribute its zero-depth endpoint rather than a dry bed rise.
+        const float4 bedFace=WebInterfaceBeds(B_here,neighbourB,neighbourW,
+                                               in_state_here.r,BY_south,BX_west);
+        const float4 sourceBed=min(bedFace,in_state_here.r);
         const float4 webSource=float4(continuity_metric,
-            metric_x-g*h*sx-in_state_here.g*drag,
-            metric_y-g*h*sy-in_state_here.b*drag,
+            metric_x-g*hx*(sourceBed.g-sourceBed.a)*one_over_dx_sph-in_state_here.g*friction_,
+            metric_y-g*hy*(sourceBed.r-sourceBed.b)*one_over_dy-in_state_here.b*friction_,
             hc_by_dx_dx+hc_by_dy_dy+2.0f*hc_by_dx_dy);
-        d_by_dt=(xflux_west-xflux_here)*one_over_dx_sph+
-                (yflux_south-yflux_here)*one_over_dy+webSource;
+        // No first-step key or local draining time in the new NLSW path.
+        // Keep the original metric terms and time integration unchanged.
+        d_by_dt=(xflux_west-xflux_here+xfluxG_west-xfluxG_here)*one_over_dx_sph+
+                (yflux_south-yflux_here+yfluxG_south-yfluxG_here)*one_over_dy+webSource;
     }
 
 	// const float4 d_by_dt =

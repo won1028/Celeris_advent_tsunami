@@ -125,14 +125,17 @@ conditions (e.g. periodic exchange or sponge damping).
   <base>.files.txt lists step, simulation seconds and snapshot prefix.
   Time axes use <base>.time.txt and <base>.time-elapsed.txt. Gauge axes
   use <gauge-file>.time.txt and <gauge-file>.time-elapsed.txt.
-* Okada initialization writes eta_init.cbf and eta_init.bin before the first
+* [eta_init] enabled = true (default) writes eta_init.cbf and eta_init.bin
+  for Okada cases before the first
   solver step, after all zero-time faults have been applied. The CBF stores
   signed displacement relative to still water (dry terrain is zero).
   The binary uses CELINI01, uint32 nx, ny, float32 time=0, then interleaved
   float32 displacement and water depth, without ghost cells.
-* max_eta: output_prefix defaults to eta_max (legacy max_wave is migrated).
-  It selects the rolling .bin checkpoint, the final
-  .cbf (max_w) and _h_at_max.cbf (depth at that maximum). All snapshot
+* [eta_max] enabled = true (default) writes eta_max.bin (rolling checkpoint),
+  eta_max.cbf (max_w) and eta_max_h_at_max.cbf (depth at that maximum).
+  Both eta outputs use fixed names in output.directory and are independent
+  of output.ranges and output.full. Set enabled = false to disable either.
+  The old [max_eta] and output_prefix settings are no longer used. All snapshot
   and peak CBFs have [nlon] nx, [nlat] ny, a separator and ny rows of nx
   values, ordered west to east and south to north without ghost cells.
 * graphics and camera: see the example for colormap and grid settings.

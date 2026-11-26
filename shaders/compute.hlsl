@@ -662,7 +662,7 @@ float SoluteInjection(int3 idx, float h, float Cx1, float Cy1, float Cx2, float 
 // Output: txH, txU, txV, txNormal
 //
 // Runs on bulk + first ghost layer either side
-PASS_1_OUTPUT Pass1(VS_OUTPUT input)
+PASS_1_OUTPUT Pass1Legacy(VS_OUTPUT input)
 {
     // Read in relevant texture values
 
@@ -894,6 +894,84 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	return output;
 }
 
+// WebGPU NLSW wet/dry port (Pass0/Pass1, plynett/plynett.github.io).
+// HLSL-only trial: use upstream default characteristic depth and minimum depth.
+// These are independent of the legacy fourth-power velocity epsilon.
+static const float WEBGPU_BASE_DEPTH = 20.0f;
+static const float WEBGPU_MIN_DEPTH = 0.005f;
+static const float WEBGPU_DELTA = min(WEBGPU_MIN_DEPTH, WEBGPU_BASE_DEPTH / 5000.0f);
+static const float WEBGPU_EPSILON = WEBGPU_DELTA * WEBGPU_DELTA;
+
+float2 WebReconstruct(float a, float b, float c, float theta2, float distance)
+{
+    // Physical-distance limiter: same uniform-grid reconstruction as WGSL.
+    const float d = max(abs(distance), 1.0e-6f);
+    const float slope = 0.25f * MinMod(theta2*(b-a)/d, (c-a)/d, theta2*(c-b)/d);
+    return float2(b-d*slope,b+d*slope);
+}
+
+float4 WebFaces(float4 south,float4 north,float4 west,float4 east,float4 here,
+                int component,float theta2,float dx,float dy)
+{
+    const float2 x=WebReconstruct(west[component],here[component],east[component],theta2,dx);
+    const float2 y=WebReconstruct(south[component],here[component],north[component],theta2,dy);
+    return float4(y.y,x.y,y.x,x.x);
+}
+
+PASS_1_OUTPUT Pass1(VS_OUTPUT input)
+{
+    // The BSNQ experimental solver retains its original reconstruction.
+    if (isBoussinesq != 0) return Pass1Legacy(input);
+
+    const int3 idx=GetTexIdx(input);
+    const int3 N=int3(0,1,0), E=int3(1,0,0);
+    const float4 here=txState.Load(idx);
+    const float4 south=txState.Load(idx-N), north=txState.Load(idx+N);
+    const float4 west=txState.Load(idx-E), east=txState.Load(idx+E);
+    const float3 bottom=txBottom.Load(idx);
+    const float4 beds=float4(txBottom.Load(idx+N).b,txBottom.Load(idx+E).b,
+                            txBottom.Load(idx-N).b,txBottom.Load(idx-E).b);
+    const float4 hnear=float4(north.r,east.r,south.r,west.r)-beds;
+    const float minNear=min(min(hnear.r,hnear.g),min(hnear.b,hnear.a));
+    const float wetdry=min(here.r-bottom.b,minNear);
+    const float dx=max(abs(txMetric.Load(idx).r*dx_global),1.0e-6f);
+    const float dy=max(abs(dy_global),1.0e-6f);
+    PASS_1_OUTPUT output=(PASS_1_OUTPUT)0;
+    // aux.g was unused: carry min(txHnear) from upstream Pass0 to Pass2
+    // without introducing a texture or changing the C++ bindings.
+    output.aux=float4(txAuxiliary1.Load(idx).r,minNear,0,txAuxiliary1.Load(idx).a);
+    output.n=float4(normalize(float3((west.r-east.r)/dx,(south.r-north.r)/dy,2.0f)),0);
+    output.dxdynew=float4(dx,dy,0,0); // compatibility output, no subcell geometry
+    if (here.r-bottom.b<=WEBGPU_DELTA && minNear<=WEBGPU_DELTA &&
+        max(max(hnear.r,hnear.g),max(hnear.b,hnear.a))<=WEBGPU_DELTA)
+        return output;
+
+    const float ramp=saturate(wetdry/(0.02f*WEBGPU_BASE_DEPTH));
+    const float theta2=lerp(2.0f,TWO_THETA,ramp);
+    const float4 bedFace=float4(bottom.r,bottom.g,txBottom.Load(idx-N).r,txBottom.Load(idx-E).g);
+    const float4 w=WebFaces(south,north,west,east,here,0,theta2,dx,dy);
+    const float4 hu=WebFaces(south,north,west,east,here,1,theta2,dx,dy);
+    const float4 hv=WebFaces(south,north,west,east,here,2,theta2,dx,dy);
+    const float4 hc=WebFaces(south,north,west,east,here,3,theta2,dx,dy);
+    const float4 h=max(w-bedFace,0.0f);
+    float4 dB=0;
+    if (wetdry<=WEBGPU_EPSILON) dB=0.5f*abs(bottom.b-beds);
+    const float4 h2=h*h;
+    const float4 invH=2.0f*h/(h2+max(h2,max(WEBGPU_EPSILON,dB)));
+    float4 u=invH*hu, v=invH*hv;
+    const float4 Fr=sqrt((u*u+v*v)*invH/g);
+    const float FrMax=max(max(Fr.r,Fr.g),max(Fr.b,Fr.a));
+    const float slope=max(abs(beds.g-beds.a)/(2.0f*dx),abs(beds.r-beds.b)/(2.0f*dy));
+    const float allowed=3.0f/max(1.0f,slope);
+    if (FrMax>allowed) { u*=allowed/FrMax; v*=allowed/FrMax; }
+    output.h=h; output.u=u; output.v=v; output.c=invH*hc;
+    output.aux.r=max(dot(h,float4(0.25f,0.25f,0.25f,0.25f)),output.aux.r);
+    // Keep the visualization slope indicator in physical units.
+    output.aux.b=atan(max(abs(east.r-west.r)/(2.0f*dx),abs(north.r-south.r)/(2.0f*dy)));
+    output.dxdynew.zw=float2(0.5f*(h.g+h.a),0.5f*(h.r+h.b));
+    return output;
+}
+
 // Pass 2 -- Calculate fluxes
 //
 // t0: txH
@@ -904,7 +982,7 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 // Output: txXFlux and txYFlux
 //
 // Runs on bulk + first ghost layer to west and south only
-PASS_2_OUTPUT Pass2( VS_OUTPUT input )
+PASS_2_OUTPUT Pass2Legacy( VS_OUTPUT input )
 {
     const int3 idx = GetTexIdx(input);
 
@@ -1062,6 +1140,38 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
     return output;
 }
 
+// WebGPU Pass2: advective central-upwind flux with shoreline mass-jump suppression.
+PASS_2_OUTPUT Pass2(VS_OUTPUT input)
+{
+    if (isBoussinesq != 0) return Pass2Legacy(input);
+    const int3 idx=GetTexIdx(input), east=idx+int3(1,0,0), north=idx+int3(0,1,0);
+    const float2 h=txH.Load(idx).rg, u=txU.Load(idx).rg, v=txV.Load(idx).rg, c=txC.Load(idx).rg;
+    const float he=txH.Load(east).a, hn=txH.Load(north).b;
+    const float ue=txU.Load(east).a, un=txU.Load(north).b;
+    const float ve=txV.Load(east).a, vn=txV.Load(north).b;
+    const float ce=txC.Load(east).a, cn=txC.Load(north).b;
+    const float2 wave=sqrt(g*h);
+    const float we=sqrt(g*he), wn=sqrt(g*hn);
+    const float ap=max(0.0f,max(u.g+wave.g,ue+we)), am=min(0.0f,min(u.g-wave.g,ue-we));
+    const float bp=max(0.0f,max(v.r+wave.r,vn+wn)), bm=min(0.0f,min(v.r-wave.r,vn-wn));
+    const bool nearDry=txAuxiliary2.Load(idx).g<=WEBGPU_DELTA;
+    const float phi=nearDry?1.0f:0.5f;
+    const float4 leftX=h.g*float4(1,u.g,v.g,c.g), rightX=he*float4(1,ue,ve,ce);
+    const float4 leftY=h.r*float4(1,u.r,v.r,c.r), rightY=hn*float4(1,un,vn,cn);
+    float4 jumpX=rightX-leftX,jumpY=rightY-leftY;
+    if (nearDry) {jumpX.r=0; jumpY.r=0;}
+    jumpX.a*=phi; jumpY.a*=phi;
+    PASS_2_OUTPUT output=(PASS_2_OUTPUT)0;
+    [unroll] for(int k=0;k<4;++k) {
+        output.xflux[k]=NumericalFlux(ap,am,ue*rightX[k],u.g*leftX[k],jumpX[k]);
+        output.yflux[k]=NumericalFlux(bp,bm,vn*rightY[k],v.r*leftY[k],jumpY[k]);
+    }
+    // Pressure gradient is handled in Pass3; split gravity fluxes are unused.
+    const float4 aux=txAuxiliary2.Load(idx);
+    output.auxiliary=float4(aux.r,0,aux.b,aux.a*pow(abs(whiteWaterDecayRate),dt));
+    return output;
+}
+
 // Pass 2A -- Calculate local time steps
 //
 // t0: w
@@ -1074,6 +1184,12 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 // Runs on bulk + first ghost layer to west and south only
 PASS_2A_OUTPUT Pass2A(VS_OUTPUT input)
 {
+    // Keep the existing render target and draw call for this HLSL-only trial.
+    if (isBoussinesq == 0) {
+        PASS_2A_OUTPUT uniformStep=(PASS_2A_OUTPUT)0;
+        uniformStep.dt_local=float4(dt,dt,0,0);
+        return uniformStep;
+    }
 
 	const int3 idx = GetTexIdx(input);
 
@@ -1318,6 +1434,26 @@ float4 SimDiagnostics_XY( VSOut IN ) : SV_Target0
 // Output: New txState
 //
 // Runs on interior points only
+// Interior correction from WebGPU BoundaryPass, adapted to the existing
+// Pass3 output: neighbours are from the input state, not the updated field.
+// A separate post-update pass is required for exact upstream ordering.
+float4 WebWetDryCorrect(float4 state,float bed,float4 neighboursW,float4 neighboursB,
+                        bool interior)
+{
+    const float4 neighbourH=neighboursW-neighboursB;
+    const float4 cut=max(WEBGPU_DELTA,abs(bed-neighboursB));
+    const float4 wet=float4(neighbourH.r>cut.r?1:0,neighbourH.g>cut.g?1:0,
+                            neighbourH.b>cut.b?1:0,neighbourH.a>cut.a?1:0);
+    const float count=dot(wet,float4(1,1,1,1));
+    if (interior && state.r-bed>WEBGPU_DELTA) {
+        if (count==0) state=float4(bed<=seaLevel?max(state.r,bed):bed,0,0,0);
+        else if (count==1) state=float4(dot(wet,neighboursW),0,0,0);
+    }
+    if (state.r-bed<=WEBGPU_DELTA)
+        state=float4(bed<=seaLevel?max(state.r,bed):bed,0,0,0);
+    return state;
+}
+
 PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 {
     const int3 idx = GetTexIdx(input);
@@ -1359,8 +1495,8 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	}
 
 	const float h = max(0, in_state_here.r - B_here.b);
-	const float hx = txDXDYnew.Load(idx).b;
-	const float hy = txDXDYnew.Load(idx).a;
+	const float hx = use_bouss ? txDXDYnew.Load(idx).b : h;
+	const float hy = use_bouss ? txDXDYnew.Load(idx).a : h;
 
 	const float4 metric_here = txMetric.Load(idx);
 	const float coslat = metric_here.r;
@@ -1368,10 +1504,10 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	const float tanlat = metric_here.b;
 	const float coriolis = metric_here.a;
 
-	const float dtx_here  = txLocalTime.Load(idx).r;
-	const float dtx_west  = txLocalTime.Load(idx + int3(-1, 0, 0)).r;
-	const float dty_here  = txLocalTime.Load(idx).g;
-	const float dty_south = txLocalTime.Load(idx + int3(0, -1, 0)).g;
+	const float dtx_here  = use_bouss ? txLocalTime.Load(idx).r : dt;
+	const float dtx_west  = use_bouss ? txLocalTime.Load(idx + int3(-1, 0, 0)).r : dt;
+	const float dty_here  = use_bouss ? txLocalTime.Load(idx).g : dt;
+	const float dty_south = use_bouss ? txLocalTime.Load(idx + int3(0, -1, 0)).g : dt;
 
 	float4 xflux_here  = txXFlux.Load(idx); // SOON
 	float4 xflux_west  = txXFlux.Load(idx + int3(-1, 0, 0)); // SOON
@@ -1555,12 +1691,53 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 
 	// jewon spherical coordinates
-	const float4 d_by_dt =
+	float4 d_by_dt =
 		  (xflux_west * dtx_west - xflux_here * dtx_here) * one_over_dx_sph / dt
 		+ (xfluxG_west - xfluxG_here) * one_over_dx_sph * killerX
 		+ (yflux_south * dty_south - yflux_here * dty_here) * one_over_dy / dt
 		+ (yfluxG_south - yfluxG_here) * one_over_dy * killerY
 		+ source_term; // local time weight in advection
+
+    const float4 neighbourW=float4(in_state_up.r,in_state_right.r,in_state_down.r,in_state_left.r);
+    const float4 neighbourB=float4(txBottom.Load(idx+int3(0,1,0)).b,
+                                   txBottom.Load(idx+int3(1,0,0)).b,
+                                   txBottom.Load(idx-int3(0,1,0)).b,
+                                   txBottom.Load(idx-int3(1,0,0)).b);
+    if (!use_bouss) {
+        const float4 hn=neighbourW-neighbourB;
+        const float maxNear=max(max(hn.r,hn.g),max(hn.b,hn.a));
+        if (h<=WEBGPU_DELTA && maxNear<=WEBGPU_DELTA) {
+            PASS_3_OUTPUT dry=(PASS_3_OUTPUT)0;
+            // State.r stores absolute surface w, not water depth. Never write
+            // zero below dry positive topography.
+            dry.newState=float4(B_here.b,0,0,0);
+            dry.F_G_star.a=time_now;
+            return dry;
+        }
+        const float4 hm=min(h,hn);
+        float sx=0.5f*(neighbourW.g-neighbourW.a)*one_over_dx_sph;
+        float sy=0.5f*(neighbourW.r-neighbourW.b)*one_over_dy;
+        if (hm.g<=WEBGPU_DELTA && hm.a<=WEBGPU_DELTA) sx=0;
+        else if (hm.g<=WEBGPU_DELTA) sx=(in_state_here.r-neighbourW.a)*one_over_dx_sph;
+        else if (hm.a<=WEBGPU_DELTA) sx=(neighbourW.g-in_state_here.r)*one_over_dx_sph;
+        if (hm.r<=WEBGPU_DELTA && hm.b<=WEBGPU_DELTA) sy=0;
+        else if (hm.r<=WEBGPU_DELTA) sy=(in_state_here.r-neighbourW.b)*one_over_dy;
+        else if (hm.b<=WEBGPU_DELTA) sy=(neighbourW.r-in_state_here.r)*one_over_dy;
+
+        // Upstream scaled friction regularization; keep the existing spherical
+        // metric formulation and Coriolis switch unchanged in this trial.
+        const float scaled=h/WEBGPU_BASE_DEPTH;
+        const float hh=scaled*scaled, h4=hh*hh;
+        const float invH2=2.0f*hh/(h4+max(h4,1.0e-6f))/(WEBGPU_BASE_DEPTH*WEBGPU_BASE_DEPTH);
+        const float f=isManning!=0?g*friction*friction*pow(1.0f/max(h,WEBGPU_DELTA),1.0f/3.0f):friction;
+        const float drag=f*length(in_state_here.gb)*invH2;
+        const float4 webSource=float4(continuity_metric,
+            metric_x-g*h*sx-in_state_here.g*drag,
+            metric_y-g*h*sy-in_state_here.b*drag,
+            hc_by_dx_dx+hc_by_dy_dy+2.0f*hc_by_dx_dy);
+        d_by_dt=(xflux_west-xflux_here)*one_over_dx_sph+
+                (yflux_south-yflux_here)*one_over_dy+webSource;
+    }
 
 	// const float4 d_by_dt =
 	// 	  (xflux_west * dtx_west - xflux_here * dtx_here) * one_over_dx / dt
@@ -1720,6 +1897,10 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	PASS_3_OUTPUT output = (PASS_3_OUTPUT)0;
 	float4 result1;
 	result1 = float4(wOut, huOut, hvOut, 0.0f); //tempt); // SOON
+    if (!use_bouss) {
+        const bool interior=idx.x>=2 && idx.x<nx+2 && idx.y>=4 && idx.y<ny+1;
+        result1=WebWetDryCorrect(result1,B_here.b,neighbourW,neighbourB,interior);
+    }
 	output.newState = result1;
 	float4 result2 = float4(d_by_dt.r, d_by_dt.g, d_by_dt.b, d_by_dt.a); // SOON
 	output.dU_by_dt = result2;

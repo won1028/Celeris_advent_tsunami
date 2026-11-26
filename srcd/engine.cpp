@@ -1213,8 +1213,9 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
     loadSkybox(2); // 2 is the default skybox.
     setupMousePicking();
     
+    // remesh already initializes terrain and state. Avoid the extra FP32
+    // w -> h -> w round trip so eta_init matches the first solver state.
     remesh(R_MESH);
-    newTerrainSettings();
     //moveCamera(0, 0, .5, 0, 0, 100, 100);
 }
 
@@ -1229,6 +1230,7 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
     createSimBuffers();
     createTerrainTexture();
     fillTerrainTextureLite();
+    setMinMaxSetting();
     if (initSetting.tomlCase) resolveGeographicRanges();
 	//ST_: I added createShadersAndInputLayout to make all the shaders each time we remesh. 
 	createShadersAndInputLayout();

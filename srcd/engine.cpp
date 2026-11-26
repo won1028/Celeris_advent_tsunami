@@ -3196,7 +3196,8 @@ void ShallowWaterEngine::createShadersAndInputLayout()
 	CreatePixelShader(device, compute_hlsl.c_str(), "Pass2A", m_psSimPixelShader[3]); // SOON
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass3Predictor", m_psSimPixelShader[2]);
     if (initSetting.saveMaxWave) {
-        CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", bytecode, peakVertex);
+        Coercri::ComPtrWrapper<ID3DBlob> peakBytecode;
+        CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex);
         CreatePixelShader(device, compute_hlsl.c_str(), "PeakUpdate", peakPixel);
     }
 	

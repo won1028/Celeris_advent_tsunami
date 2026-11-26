@@ -1710,7 +1710,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
             PASS_3_OUTPUT dry=(PASS_3_OUTPUT)0;
             // State.r stores absolute surface w, not water depth. Never write
             // zero below dry positive topography.
-            dry.newState=float4(B_here.b,0,0,0);
+            dry.newState=float4(B_here.b<=seaLevel?max(in_state_here.r,B_here.b):B_here.b,0,0,0);
             dry.F_G_star.a=time_now;
             return dry;
         }
@@ -1730,7 +1730,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
         const float hh=scaled*scaled, h4=hh*hh;
         const float invH2=2.0f*hh/(h4+max(h4,1.0e-6f))/(WEBGPU_BASE_DEPTH*WEBGPU_BASE_DEPTH);
         const float f=isManning!=0?g*friction*friction*pow(1.0f/max(h,WEBGPU_DELTA),1.0f/3.0f):friction;
-        const float drag=f*length(in_state_here.gb)*invH2;
+        const float drag=min(f,0.5f)*length(in_state_here.gb)*invH2;
         const float4 webSource=float4(continuity_metric,
             metric_x-g*h*sx-in_state_here.g*drag,
             metric_y-g*h*sy-in_state_here.b*drag,

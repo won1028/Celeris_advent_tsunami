@@ -351,7 +351,9 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.gaugesFilename=s.gaugeOutput;
     const auto coords = c.str("gauges.coordinates","lonlat");
     require(coords=="lonlat" || coords=="grid", "gauges.coordinates must be lonlat or grid");
-    if(s.doLog && loggingEnabled && !gauges.empty()) {
+    // Keep stations available for display even when recording is disabled.
+    // A missing CSV is only an error when recording is enabled.
+    if(!gauges.empty() && ((s.doLog && loggingEnabled) || bool(std::ifstream(resolve(file,gauges))))) {
         s.gaugesAreGeo = coords=="lonlat";
         const std::vector<std::string> columns = {"Gauge Name", s.gaugesAreGeo?"lon":"i", s.gaugesAreGeo?"lat":"j"};
         readCsv(resolve(file,gauges),columns,[&](const Record& r){

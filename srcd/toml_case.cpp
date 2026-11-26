@@ -382,7 +382,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.fullDomainStep=c.integer(full+"log_step",100,1,2147483647);
     s.fullDomainOutput=resolve(outputBase,c.str(full+"output_file","full_domain.txt"));
     s.saveMaxWave=c.value("max_eta.enabled",true);
-    s.maxWavePrefix=resolve(outputBase,c.str("max_eta.output_prefix","max_wave"));
+    s.maxWavePrefix=resolve(outputBase,c.str("max_eta.output_prefix","eta_max"));
     auto& v=s.graphics;
     v.verticalScale=c.number("graphics.vertical_scale",v.verticalScale);
     v.gridOn=c.value("graphics.show_grid",v.gridOn);

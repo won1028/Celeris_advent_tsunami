@@ -316,21 +316,42 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.rangeLogStep = c.integer(stepKey,s.logStep,1,2147483647);
     c.records(groupedRanges ? "output.ranges.regions" : "output.ranges", [&](Config& range) {
         require(s.countOfRanges < InitSetting::MAX_NUM_RANGE, "Too many output ranges");
-        const int x0 = range.integer("x_min",-1,0,s.nx+3);
-        const int y0 = range.integer("y_min",-1,0,s.ny+3);
-        const int x1 = range.integer("x_max",-1,x0,s.nx+3);
-        const int y1 = range.integer("y_max",-1,y0,s.ny+3);
-        s.logRange[s.countOfRanges++] = Range(resolve(outputBase,range.str("output_file")),
-                                               Point(x0,y0),Point(x1,y1));
+        const std::string path = resolve(outputBase,range.str("output_file","range.cbf"));
+        const bool geo = range.table->contains("lon_min") || range.table->contains("lon_max") ||
+                         range.table->contains("lat_min") || range.table->contains("lat_max");
+        if (geo) {
+            Range r(path,Point(0,0),Point(0,0));
+            r.geographic = true;
+            r.lonMin = range.number("lon_min",0);
+            r.lonMax = range.number("lon_max",0);
+            r.latMin = range.number("lat_min",0);
+            r.latMax = range.number("lat_max",0);
+            if (!rangesEnabled || !loggingEnabled) return;
+            for (const char* key : {"lon_min","lon_max","lat_min","lat_max"})
+                require(range.table->contains(key),std::string("Missing range setting: ")+key);
+            require(r.lonMin<=r.lonMax && r.latMin<=r.latMax &&
+                    r.latMin>=-90 && r.latMax<=90,"Invalid geographic range bounds");
+            s.logRange[s.countOfRanges++] = r;
+        } else {
+            const int x0 = range.integer("x_min",0,0,s.nx+3);
+            const int y0 = range.integer("y_min",0,0,s.ny+3);
+            const int x1 = range.integer("x_max",x0,x0,s.nx+3);
+            const int y1 = range.integer("y_max",y0,y0,s.ny+3);
+            if (!rangesEnabled || !loggingEnabled) return;
+            require(x0>=2 && y0>=2 && x1<=s.nx+1 && y1<=s.ny+1,
+                    "Range must exclude ghost cells");
+            s.logRange[s.countOfRanges++] = Range(path,Point(x0,y0),Point(x1,y1));
+        }
     });
-    if (groupedRanges && rangesEnabled)
+    if (groupedRanges && rangesEnabled && loggingEnabled)
         require(s.countOfRanges > 0, "Enabled range output requires [[output.ranges.regions]]");
     if (!rangesEnabled) s.countOfRanges = 0;
-    s.gaugeOutput=resolve(outputBase,c.str("gauges.output_file","gauges.txt"));
+    c.str("gauges.output_file"); // accept old TOML key; output name is fixed
+    s.gaugeOutput=resolve(outputBase,"gauges_ts.csv");
     s.gaugesFilename=s.gaugeOutput;
     const auto coords = c.str("gauges.coordinates","lonlat");
     require(coords=="lonlat" || coords=="grid", "gauges.coordinates must be lonlat or grid");
-    if(!gauges.empty()) {
+    if(s.doLog && loggingEnabled && !gauges.empty()) {
         s.gaugesAreGeo = coords=="lonlat";
         const std::vector<std::string> columns = {"Gauge Name", s.gaugesAreGeo?"lon":"i", s.gaugesAreGeo?"lat":"j"};
         readCsv(resolve(file,gauges),columns,[&](const Record& r){
@@ -380,7 +401,9 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         s.sharedTimePrefix.clear();
     }
     s.fullDomainStep=c.integer(full+"log_step",100,1,2147483647);
-    s.fullDomainOutput=resolve(outputBase,c.str(full+"output_file","full_domain.txt"));
+    s.fullDomainHuHv=c.value(full+"huhv",true);
+    c.str(full+"output_file"); // accept old TOML key; output name is fixed
+    s.fullDomainOutput=resolve(outputBase,"output_full.csv");
     s.saveInitialEta=c.value("eta_init.enabled",true);
     s.saveMaxWave=c.value("eta_max.enabled",true);
     auto& v=s.graphics;

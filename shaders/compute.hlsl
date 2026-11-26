@@ -329,7 +329,6 @@ struct PASS_3_OUTPUT {
     float4 newState : SV_TARGET0;   // {h, hu, hv, unused}
     float4 dU_by_dt : SV_TARGET1;   // {dU1/dt, dU2/dt, dU3/dt, unused} U1 is w, U2 and U3 are used to get hu and hv.
 	float4 F_G_star : SV_TARGET2;
-	float4 tempt    : SV_TARGET3; // jewon
 };
 
 struct ADD_SOLITARY_OUTPUT {
@@ -1728,21 +1727,24 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	//float4 result3 = float4(in_state_up_right.g,in_state_down_right.g,in_state_up_left.g,-1+eta_down_left);
 	output.F_G_star = result3;
 
-	const float Bc = B_here.b;
-	const float w_new = output.newState.r;
-	const float h_new = max(0.0f, w_new - Bc);
-
-	const float4 tempt_old = txTempt.Load(idx);
-	const float w_old_max = tempt_old.r;
-
-	// maximum water surface elevation, not maximum flow depth
-	if (w_new > w_old_max) {
-		output.tempt = float4(w_new, h_new, 0.0f, 0.0f);
-	} else {
-		output.tempt = tempt_old;
-	}
-
     return output;
+}
+
+
+ // Accumulate signed surface displacement only from the completed state.
+float4 PeakFullscreen(uint id : SV_VertexID) : SV_Position
+{
+    return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0);
+}
+float4 PeakUpdate(float4 pos : SV_Position) : SV_Target
+{
+    const int3 idx = int3(int2(pos.xy), 0);
+    const float w = txState.Load(idx).r;
+    const float bed = txBottom.Load(idx).b;
+    const float h = max(0.0f, w - bed);
+    const float eta = (bed < seaLevel || h > 0.0f) ? w - seaLevel : 0.0f;
+    const float4 previous = txTempt.Load(idx);
+    return eta > previous.r ? float4(eta, h, 0, 0) : previous;
 }
 
 float4 CopyFromXxAndXy( VS_OUTPUT input ) : SV_Target

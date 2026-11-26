@@ -123,6 +123,9 @@ private:
     void fillTerrainTextureLite();
     void prepareFaultMaps();
     void applyDueRuptures(double time, int stateIndex);
+    void accumulateMaxEta(int stateIndex);
+    Coercri::ComPtrWrapper<ID3D11VertexShader> peakVertex;
+    Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel;
     std::vector<std::pair<double,std::string>> ruptureMaps;
     size_t nextRupture = 0;
     int ruptureEulerSteps = 0;

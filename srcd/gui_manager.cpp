@@ -407,12 +407,12 @@ void DrawSetting(Setting& s)
         }
         break;
     }
-    case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Parula\0Jet\0Zebra\0Custom\0Blue\0Blue-White-Red\0JetX\0"; break;
+    case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Blue-White-Red\0Parula\0Jet\0Zebra\0Custom\0Blue\0JetX\0"; break;
     case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0"; break;
     case S_TERRAIN_TEXTURE:
-        choices = "Colormap\0Contours\0Custom\0Topo\0";
-        // Texture IDs 6-9 are retained for backward-compatible input files.
-        choice_base = TERRAIN_COLORMAP;
+        choices = "Topo\0Colormap\0Contours\0Custom\0";
+        // Terrain IDs 6-9 are displayed as dropdown indices 0-3.
+        choice_base = TERRAIN_TOPO;
         index = NormalizeTerrainTexture(index) - choice_base;
         break;
     case S_SKYBOX_TEXTURE: choices = "Thick clouds\0Clouds\0Ocean\0Sunset\0Desert\0Dark\0Light\0"; break;

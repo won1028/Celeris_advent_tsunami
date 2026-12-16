@@ -83,22 +83,22 @@ enum LeftMouseSettings {
 
 
 enum ShadingOptions{
-    PHOTOREALISTIC,
+    PHOTOREALISTIC = 0,
+    BLUE_WHITE_RED_COLORMAP = 1,
     PARULA,
     JET,
     ZEBRA,
     CUSTOM,
     BLUE_COLORMAP,
-    BLUE_WHITE_RED_COLORMAP,
     JET_X_COLORMAP
 };
 
-// Keep the existing CML/TOML texture IDs for the files still in graphics/textures.
+// Start the terrain texture list at 6, with Topo as the first option.
 enum TerrainShadingOptions {
-    TERRAIN_COLORMAP = 6,
+    TERRAIN_TOPO = 6,
+    TERRAIN_COLORMAP,
     TERRAIN_CONTOURS,
-    TERRAIN_CUSTOM,
-    TERRAIN_TOPO
+    TERRAIN_CUSTOM
 };
 
 inline ShadingOptions NormalizeSurfaceShading(int type) {
@@ -108,7 +108,7 @@ inline ShadingOptions NormalizeSurfaceShading(int type) {
 
 inline int NormalizeTerrainTexture(int type) {
     // Legacy texture IDs 0-5 refer to removed images.
-    return (type >= TERRAIN_COLORMAP && type <= TERRAIN_TOPO)
+    return (type >= TERRAIN_TOPO && type <= TERRAIN_CUSTOM)
         ? type : TERRAIN_TOPO;
 }
 

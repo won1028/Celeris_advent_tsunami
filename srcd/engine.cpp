@@ -2597,8 +2597,8 @@ void ShallowWaterEngine::setMinMaxSetting() {
 		SetSettingMin("target cfl", 0);
 		SetSetting("target cfl", 0);
 	}
-	SetSetting("Colormap Max", surfaceColormapMax / 2.0f);
-	SetSetting("Colormap Min", surfaceColormapMin / 2.0f);
+	SetSetting("Colormap Max", surfaceColormapMax);
+	SetSetting("Colormap Min", surfaceColormapMin);
 
 	SetSettingMax("Colormap Max ", initSetting.graphics.terrainTexture.autoColormap ?
 		1.5 * initSetting.max_positive_bathy :

@@ -232,7 +232,7 @@ Setting g_settings[] =
 		{ "Colormap Min", "", S_SLIDER, R_NONE, -1, 1 },
 		{ "Vertical_Scale", "", S_SLIDER, R_NONE, 1, 100 },
 		{""},
-		{ "Terrain Texture", "", S_TERRAIN_TEXTURE, R_NONE, TERRAIN_COLORMAP, TERRAIN_TOPO, TERRAIN_TOPO },
+		{ "Terrain Texture", "", S_TERRAIN_TEXTURE, R_NONE, TERRAIN_TOPO, TERRAIN_CUSTOM, TERRAIN_TOPO },
 		{ "Colormap Max ", "", S_SLIDER, R_NONE, -1, 1 },
 		{ "Colormap Min ", "", S_SLIDER, R_NONE, -1, 1 },
 		{""},

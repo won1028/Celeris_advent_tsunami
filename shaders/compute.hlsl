@@ -290,10 +290,9 @@ struct PASS_1_OUTPUT {
     float4 h  : SV_TARGET0;    // {hN, hE, hS, hW}
     float4 u  : SV_TARGET1;    // {uN, uE, uS, uW}
     float4 v  : SV_TARGET2;    // {vN, vE, vS, vW}
-    float4 n  : SV_TARGET4;    // {nX, nY, nZ, unused}
-	float4 aux: SV_TARGET5;    // (maxFlowDepth, unused, breaking, unused)
-	float4 dxdynew : SV_TARGET6;    // (dxnew, dy_new, hbar_x, hbar_y)
-	// float4 tempt : SV_TARGET7; //
+    float4 n  : SV_TARGET3;    // {nX, nY, nZ, unused}
+	float4 aux: SV_TARGET4;    // (maxFlowDepth, unused, breaking, unused)
+	float4 dxdynew : SV_TARGET5;    // (dxnew, dy_new, hbar_x, hbar_y)
 };
 
 struct PASS_2_OUTPUT {
@@ -526,6 +525,14 @@ void CalcUV2(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
 	else {
 		u.b = 0;
 		v.b = 0;
+	}
+	if (h.a > sqrt(sqrt(epsilon))) {
+		u.a = hu.a / h.a;
+		v.a = hv.a / h.a;
+	}
+	else {
+		u.a = 0;
+		v.a = 0;
 	}
 }
 

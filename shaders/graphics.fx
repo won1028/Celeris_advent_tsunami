@@ -120,7 +120,7 @@ Texture2D<float4> txAuxiliary1 : register( t4 );
 
 cbuffer MyConstBuffer : register( b0 )
 {
-	
+
     // used by renderer
     row_major float4x4 tex_to_clip;    // transforms (x_tex_idx, y_tex_idx, z_world, 1) to clip space
     float3 light_dir;   // in world space
@@ -137,34 +137,34 @@ cbuffer MyConstBuffer : register( b0 )
     float2 world_mult_ie_dx_dy, world_trans;
     float2 world_to_grass_tex;
     float2 grass_tex_of_origin;
-	
+
     // more settings
     float fresnel_coeff, fresnel_exponent;
     float specular_intensity, specular_exponent;
     float refractive_index;
     float attenuation_1, attenuation_2;
-    
+
     int nx_plus_1, ny_plus_1;
 //	float dx, dy;
-	
-    
+
+
     float3 deep_col;
-	
+
 	float zScale;
 	float seaLevel;
-	
+
 	//  0 is Photorealisitic,  1 is eta, 2 is u, 3 is v, 4 is speed, 5 is vorticity, 6 is max elevation (eta) .
 	int water_shading;
 	// 0 is texture, 1 and anything else is colormap.
 	int terrain_shading;
-	
+
 	float water_colormap_min;
 	float water_colormap_max;
-	
+
 	float terrain_colormap_min;
 	float terrain_colormap_max;
-	
-	
+
+
 	int isGridOn; //passing bool as integer.
 
 	int is_dissipation_threshold_on; //passing bool as integer.
@@ -172,7 +172,7 @@ cbuffer MyConstBuffer : register( b0 )
 
 	float sqrt_sqrt_epsilon;
 	float drylandDepthOfInundation;
-    
+
 };
 
 
@@ -199,8 +199,6 @@ struct WATER_PS_INPUT {
 	float vorticity : VORTICITY;
 	float B : BOTTOM_HEIGHT;
 	float4 auxiliary : AUXILIARY;
-	float hc : SCALAR; // SOON
-	float cc : SCALAR_per_depth; // SOON
 };
 
 struct SKYBOX_PS_INPUT {
@@ -214,12 +212,12 @@ struct SKYBOX_PS_INPUT {
 TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
 {
     TERRAIN_PS_INPUT output;
-	
+
 	const int3 idx = int3(input.pos.x, input.pos.y, 0);
     const float B = txHeightfield.Load(idx).r;
     output.B = B;
 	output.auxiliary = float4(txAuxiliary1.Load(idx).r, 0, txAuxiliary1.Load(idx).b, 0);
-	
+
     // lookup texture values at the input point
     const int3 tpos = int3(input.pos.x, input.pos.y, 0);
     const float3 tex_value = txHeightfield.Load( tpos );
@@ -232,7 +230,7 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
     // texture coords.
     // TODO: the tex coords might be better input in the vertex buffer rather than calculated here.
     output.tex_coord = terrain_tex_scale * float2(input.pos.x - 2, input.pos.y - 2);
-    
+
     return output;
 }
 
@@ -243,20 +241,20 @@ float4 TerrainPixelShader( TERRAIN_PS_INPUT input ) : SV_Target
 {
     // tex lookup
     float3 tex_colour;
-	
+
 	if (terrain_shading == 0){ // 0 is texture, anything else is colormap.
 		tex_colour = txGrass.Sample( samLinear, input.tex_coord ).rgb;
 	} else {
 		const float temp_B = input.B;
 		float colormap_u = 0;
 		if (temp_B <= 0){
-			colormap_u = 0.5 * (input.B - terrain_colormap_min) / (0.0001f - terrain_colormap_min);  
+			colormap_u = 0.5 * (input.B - terrain_colormap_min) / (0.0001f - terrain_colormap_min);
 		} else {
-			colormap_u = 0.5 + 0.5 * (input.B - 0) / (terrain_colormap_max - (-0.0001));  
+			colormap_u = 0.5 + 0.5 * (input.B - 0) / (terrain_colormap_max - (-0.0001));
 		}
-		tex_colour = txGrass.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;   
+		tex_colour = txGrass.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;
 	}
-	
+
 	if(input.auxiliary.r > drylandDepthOfInundation && drylandDepthOfInundation > 0){
 		tex_colour = float3(0.9,0,1);
 	}
@@ -276,21 +274,19 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 {
     WATER_PS_INPUT output;
 
-	const float h_min = sqrt_sqrt_epsilon; 
+	const float h_min = sqrt_sqrt_epsilon;
 
     // lookup the terrain level
     const int3 idx = int3(input.pos.x, input.pos.y, 0);
-	
+
     const float3 ground_tex = txHeightfield.Load(idx);
     const float B =  ground_tex.r;
 	output.B = B;
 	output.auxiliary = float4(txAuxiliary1.Load(idx).r, txAuxiliary1.Load(idx).g, txAuxiliary1.Load(idx).b, txAuxiliary1.Load(idx).a);
 
-    
+
     // lookup the water level
     float3 w =  txWater.Load(idx).rgb;
-	float hc = txWater.Load(idx).a; // SOON
-	output.hc = hc; // SOON
 
 
     // calculate water depth, this is used in the pixel shader
@@ -300,13 +296,11 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 	if (h > h_min) {
 		output.u = w.g / h;
 		output.v = w.b / h;
-		output.cc = hc / h;
 	}
 	else {
-		//This can be hu/(sqrt_sqrt_h). check, which one is better for visualization. 
+		//This can be hu/(sqrt_sqrt_h). check, which one is better for visualization.
 		output.u = 0;
 		output.v = 0;
-		output.cc = 0;
 	}
 
 	if (water_shading == 5){ // if colormapping variable is vorticity
@@ -321,10 +315,10 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 		float v_right = 0;
 		float u_up = 0;
 		if (h_right > h_min){
-			v_right =  w_right.b / h_right; 
+			v_right =  w_right.b / h_right;
 		}
 		if (h_up > h_min){
-			u_up =  w_up.g / h_up; 
+			u_up =  w_up.g / h_up;
 		}
 		output.vorticity = (v_right - output.v)/ world_mult_ie_dx_dy.x - (u_up - output.u) / world_mult_ie_dx_dy.y;
 	} else {
@@ -338,7 +332,7 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
     const float vert_bias = (scaled_depth < dmin ? 2*(scaled_depth - dmin) : 0);
     const float4 pos_in = float4( input.pos.x, input.pos.y, zScale * w.r + vert_bias, 1 );
     output.pos = mul( tex_to_clip, pos_in );
-	
+
 	output.tex_coord = terrain_tex_scale * float2(input.pos.x - 2, input.pos.y - 2);
 
     return output;
@@ -363,13 +357,11 @@ float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 			colormap_u = (input.v - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		} else if (water_shading == 4){// v mag
 			float speed = sqrt(input.v * input.v + input.u * input.u);
-			colormap_u = (speed - water_colormap_min) / (water_colormap_max - water_colormap_min);  
+			colormap_u = (speed - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		} else if (water_shading == 5){ // vorticity
-			colormap_u = (input.vorticity - water_colormap_min) / (water_colormap_max - water_colormap_min);  
+			colormap_u = (input.vorticity - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		} else if (water_shading == 6){ // max eta
-			colormap_u = (input.auxiliary.r + input.B - water_colormap_min) / (water_colormap_max - water_colormap_min);  
-		} else if (water_shading == 7) { // scalar // SOON
-			colormap_u = (input.cc - water_colormap_min) / (water_colormap_max - water_colormap_min); // SOON
+			colormap_u = (input.auxiliary.r + input.B - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		}
 
 		surface = txColormap.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;

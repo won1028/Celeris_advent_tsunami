@@ -16,7 +16,7 @@
  *   Copyright (C) 2012, Stephen Thompson.
  *
  *   This file is part of Celeris software. Celeris is an interactive
- *	 Boussinesq-type, coastal wave solver and visualizer. 
+ *	 Boussinesq-type, coastal wave solver and visualizer.
  *
  *   Celeris is free software: you can redistribute it
  *   and/or modify it under the terms of the GNU General Public
@@ -73,13 +73,13 @@ LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 		SetSettingD("target cfl", 0.2);
         SetSettingD("timesteps_per_frame", initSetting.timesteps_per_frame);
         //SetSettingD("time_acceleration", 1);
-			
+
 		SetSettingD("Surface Shading",  initSetting.graphics.surfaceShading.type);
 		SetSettingD("Shading Variable", initSetting.graphics.surfaceShading.shadingVariable);
-		
+
 		SetSettingD("Terrain Texture", initSetting.graphics.terrainTexture.type);
 		SetSettingD("Skybox", initSetting.graphics.skyboxType);
-		
+
 		SetSettingD("fov", initSetting.graphics.camera.fov);
 		SetSettingD("sun_alt", initSetting.graphics.lighting.sun_altitude);
 		SetSettingD("sun_az", initSetting.graphics.lighting.sun_azimuth);
@@ -406,7 +406,7 @@ void DrawSetting(Setting& s)
         break;
     }
     case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Parula\0Jet\0Zebra\0Custom\0"; break;
-    case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0Scalar\0"; break;
+    case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0"; break;
     case S_TERRAIN_TEXTURE: choices = "Sand\0Grass\0Concrete\0Tiles 1\0Tiles 2\0Tiles 3\0Colormap\0Contours\0Custom\0"; break;
     case S_SKYBOX_TEXTURE: choices = "Thick clouds\0Clouds\0Ocean\0Sunset\0Desert\0Dark\0Light\0"; break;
     default: ImGui::TextUnformatted(s.name); break;

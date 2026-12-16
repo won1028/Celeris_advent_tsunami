@@ -84,7 +84,6 @@ float4 LeftMousePixelShader(VS_OUTPUT input) : SV_TARGET
     float B = txBottom.Load(idx).b;
 
 	float dh = disp_A + disp_B * input.radius;
-	float dc = disp_C + disp_D * input.radius; // SOON
 
 	float old_w = current.r;
 	float old_h = old_w - B;

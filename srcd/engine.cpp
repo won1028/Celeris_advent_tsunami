@@ -1618,7 +1618,6 @@ void ShallowWaterEngine::timestep()
     ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[4].get();
     ID3D11ShaderResourceView * yflux_tex = m_psSimTextureView[5].get();
 	ID3D11ShaderResourceView * normal_tex = m_psSimTextureView[6].get();     // {nX, nY, nZ, unused}
-	ID3D11ShaderResourceView * c_tex = m_psSimTextureView[7].get(); // SOON
 	ID3D11ShaderResourceView * auxiliary1_tex = m_psAuxiliary1TextureView.get();
 	ID3D11ShaderResourceView * auxiliary2_tex = m_psAuxiliary2TextureView.get();
 	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[16].get(); // SOON
@@ -1642,7 +1641,6 @@ void ShallowWaterEngine::timestep()
     ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
     ID3D11RenderTargetView * yflux_target = m_psSimRenderTargetView[5].get();
     ID3D11RenderTargetView * normal_target = m_psSimRenderTargetView[6].get();
-	ID3D11RenderTargetView * c_target = m_psSimRenderTargetView[7].get(); // SOON
 	ID3D11RenderTargetView * auxiliary1_target = m_psAuxiliary1RenderTargetView.get();
 	ID3D11RenderTargetView * auxiliary2_target = m_psAuxiliary2RenderTargetView.get();
 	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[16].get(); // SOON
@@ -1696,8 +1694,8 @@ void ShallowWaterEngine::timestep()
         vert_buf = m_psSimVertexBuffer11.get();
         context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 
-		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, c_target, normal_target, auxiliary2_target, dxdynew_target};//, tempt_target}; // SOON
-		context->OMSetRenderTargets(7, &p1_tgt[0], 0);
+		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, normal_target, auxiliary2_target, dxdynew_target};
+		context->OMSetRenderTargets(6, &p1_tgt[0], 0);
 
         context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
         context->PSSetShaderResources(0, 1, &old_state_tex);
@@ -1737,7 +1735,6 @@ void ShallowWaterEngine::timestep()
     context->PSSetShaderResources(2, 1, &v_tex);
 	context->PSSetShaderResources(3, 1, &normal_tex);
 	context->PSSetShaderResources(4, 1, &auxiliary2_tex);
-	context->PSSetShaderResources(5, 1, &c_tex); // SOON
 	context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 
     ID3D11RenderTargetView * p2_tgt[] = {xflux_target, yflux_target, xfluxG_target, yfluxG_target, auxiliary1_target, 0};
@@ -2250,8 +2247,8 @@ void ShallowWaterEngine::timestep()
 
     vert_buf = m_psSimVertexBuffer11.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, c_target, normal_target, auxiliary2_target, dxdynew_target}; // SOON
-	context->OMSetRenderTargets(7, &p1_tgt[0], 0); // SOON
+	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, normal_target, auxiliary2_target, dxdynew_target};
+	context->OMSetRenderTargets(6, &p1_tgt[0], 0); // SOON
 	context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
     context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
     context->PSSetShaderResources(1, 1, &bottom_tex);

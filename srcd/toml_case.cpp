@@ -414,12 +414,12 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     v.gridScale=c.number("graphics.grid_scale",v.gridScale);
     v.skyboxType=c.integer("graphics.skybox",v.skyboxType,0,6);
     auto& surface=v.surfaceShading;
-    surface.type=static_cast<ShadingOptions>(c.integer("graphics.surface_shading",surface.type,0,4));
+    surface.type=NormalizeSurfaceShading(c.integer("graphics.surface_shading",surface.type,PHOTOREALISTIC,JET_X_COLORMAP));
     surface.shadingVariable=c.integer("graphics.shading_variable",surface.shadingVariable,0,6);
     surface.autoColormap=c.value("graphics.surface_auto_colormap",surface.autoColormap);
     surface.colormapMin=c.number("graphics.surface_min",surface.colormapMin);
     surface.colormapMax=c.number("graphics.surface_max",surface.colormapMax);
-    v.terrainTexture.type=c.integer("graphics.terrain_texture",v.terrainTexture.type,0,8);
+    v.terrainTexture.type=NormalizeTerrainTexture(c.integer("graphics.terrain_texture",v.terrainTexture.type,0,TERRAIN_TOPO));
     v.terrainTexture.autoColormap=c.value("graphics.terrain_auto_colormap",v.terrainTexture.autoColormap);
     v.terrainTexture.colormapMin=c.number("graphics.terrain_min",v.terrainTexture.colormapMin);
     v.terrainTexture.colormapMax=c.number("graphics.terrain_max",v.terrainTexture.colormapMax);

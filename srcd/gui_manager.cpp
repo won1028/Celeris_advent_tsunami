@@ -370,6 +370,7 @@ void DrawSetting(Setting& s)
     ImGui::PushID(&s);
     const char* choices = nullptr;
     int index = static_cast<int>(s.value);
+    int choice_base = 0;
     bool changed = false;
     switch (s.type) {
     case S_LABEL: ImGui::Text("%s: %.5g %s", s.name, s.value, s.unit); break;
@@ -405,9 +406,14 @@ void DrawSetting(Setting& s)
         }
         break;
     }
-    case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Parula\0Jet\0Zebra\0Custom\0"; break;
+    case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Parula\0Jet\0Zebra\0Custom\0Blue\0Blue-White-Red\0JetX\0"; break;
     case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0"; break;
-    case S_TERRAIN_TEXTURE: choices = "Sand\0Grass\0Concrete\0Tiles 1\0Tiles 2\0Tiles 3\0Colormap\0Contours\0Custom\0"; break;
+    case S_TERRAIN_TEXTURE:
+        choices = "Colormap\0Contours\0Custom\0Topo\0";
+        // Texture IDs 6-9 are retained for backward-compatible input files.
+        choice_base = TERRAIN_COLORMAP;
+        index = NormalizeTerrainTexture(index) - choice_base;
+        break;
     case S_SKYBOX_TEXTURE: choices = "Thick clouds\0Clouds\0Ocean\0Sunset\0Desert\0Dark\0Light\0"; break;
     default: ImGui::TextUnformatted(s.name); break;
     }
@@ -420,7 +426,7 @@ void DrawSetting(Setting& s)
         ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-1);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_BLACK);
-        if (ImGui::Combo("##choice", &index, choices)) { s.value = index; changed = true; }
+        if (ImGui::Combo("##choice", &index, choices)) { s.value = index + choice_base; changed = true; }
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::EndTable();

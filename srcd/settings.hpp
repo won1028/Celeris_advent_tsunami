@@ -87,8 +87,30 @@ enum ShadingOptions{
     PARULA,
     JET,
     ZEBRA,
-    CUSTOM
+    CUSTOM,
+    BLUE_COLORMAP,
+    BLUE_WHITE_RED_COLORMAP,
+    JET_X_COLORMAP
 };
+
+// Keep the existing CML/TOML texture IDs for the files still in graphics/textures.
+enum TerrainShadingOptions {
+    TERRAIN_COLORMAP = 6,
+    TERRAIN_CONTOURS,
+    TERRAIN_CUSTOM,
+    TERRAIN_TOPO
+};
+
+inline ShadingOptions NormalizeSurfaceShading(int type) {
+    return (type >= PHOTOREALISTIC && type <= JET_X_COLORMAP)
+        ? static_cast<ShadingOptions>(type) : BLUE_WHITE_RED_COLORMAP;
+}
+
+inline int NormalizeTerrainTexture(int type) {
+    // Legacy texture IDs 0-5 refer to removed images.
+    return (type >= TERRAIN_COLORMAP && type <= TERRAIN_TOPO)
+        ? type : TERRAIN_TOPO;
+}
 
 enum BoundaryType{
 	B_SOLID,
@@ -233,7 +255,7 @@ struct SurfaceShadingSetting{
 
 
 	SurfaceShadingSetting(){
-		type = PHOTOREALISTIC;
+		type = BLUE_WHITE_RED_COLORMAP;
 		shadingVariable = 0; // 0 is eta
 		autoColormap = true;
 		autoInundationDepth = true;
@@ -258,7 +280,7 @@ struct TerrainTextureSetting{
 	float colormapMax;
 
 	TerrainTextureSetting(){
-		type = 0; // 0 is SAND
+		type = TERRAIN_TOPO;
 		autoColormap = true;
 		colormapMin = -1.0f;
 		colormapMax = 1.0f;

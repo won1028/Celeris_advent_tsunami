@@ -1232,9 +1232,9 @@ void readGraphicsInput_helper(TiXmlElement* root){
 		}
 		else if(elemName == "surfaceShading")
 		{
-			int type = 0;
+			int type = initSetting.graphics.surfaceShading.type;
 			elem->QueryIntAttribute("type", &type);
-			initSetting.graphics.surfaceShading.type = static_cast<ShadingOptions>(type);
+			initSetting.graphics.surfaceShading.type = NormalizeSurfaceShading(type);
 			for(TiXmlElement* elem2 = elem->FirstChildElement(); elem2 != NULL; elem2 = elem2->NextSiblingElement()){
 				std::string elem2Name = elem2->Value() ;
 				if(elem2Name == "colormap"){
@@ -1292,9 +1292,9 @@ void readGraphicsInput_helper(TiXmlElement* root){
 		}
 		else if(elemName == "terrainTexture")
 		{
-			int type;
+			int type = initSetting.graphics.terrainTexture.type;
 			elem->QueryIntAttribute("type", &type);
-			initSetting.graphics.terrainTexture.type = type;
+			initSetting.graphics.terrainTexture.type = NormalizeTerrainTexture(type);
 			for(TiXmlElement* elem2 = elem->FirstChildElement(); elem2 != NULL; elem2 = elem2->NextSiblingElement()){
 				std::string elem2Name = elem2->Value() ;
 				if(elem2Name == "colormap"){

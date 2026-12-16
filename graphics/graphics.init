@@ -1,8 +1,8 @@
 <?xml version="1.0" ?>
 <graphics>
 	<vertical scale = 1></vertical>
-	<!-- Photorealistic = 0, PARULA = 1, JET = 2 -->
-	<surfaceShading type = 0>
+	<!-- Uniform water = 0, Parula = 1, Jet = 2, Zebra = 3, Custom = 4, Blue = 5, Blue-White-Red = 6, JetX = 7 -->
+	<surfaceShading type = 6>
 		
 		<!-- Eta = 0, U = 1, V = 2, |U+V| = 3, Vorticity = 4 -->
 		<shadingVariable value =  0></shadingVariable>
@@ -13,8 +13,8 @@
 		<drylandDepthOfInundation auto = true value = 0.1 max = 1></drylandDepthOfInundation>
 	</surfaceShading>
 	
-	<!-- Textures = 0 to 5, COLORMAP = 6, CONTOURS = 7 -->
-	<terrainTexture type = 0>
+	<!-- Colormap = 6, Contours = 7, Custom = 8, Topo = 9. Removed texture IDs 0-5 use Topo. -->
+	<terrainTexture type = 9>
 		<colormap auto = true min = -1 max = 1></colormap>
 	</terrainTexture>
 	

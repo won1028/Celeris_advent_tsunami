@@ -4986,7 +4986,7 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 }
 
 inline bool isTerraingTextureColormap(int t){
-	return (t == 6 || t == 7) ? 1:0; // 6 and 7 are colormaps now, but always double check!
+	return t == TERRAIN_COLORMAP || t == TERRAIN_CONTOURS || t == TERRAIN_TOPO;
 }
 // update the constant buffers given current settings
 void ShallowWaterEngine::fillConstantBuffers()
@@ -5274,7 +5274,7 @@ void ShallowWaterEngine::createDepthStencil(int w, int h)
 
 void ShallowWaterEngine::loadGraphics()
 {
-    loadTerrainShading(0); // 0 is default shading or sand
+    loadTerrainShading(NormalizeTerrainTexture(initSetting.graphics.terrainTexture.type));
 	loadTerrainGrid(0); // 0 is default shading.
 	D3D11_SAMPLER_DESC sd;
     memset(&sd, 0, sizeof(sd));
@@ -5310,40 +5310,20 @@ void ShallowWaterEngine::loadTerrainGrid(int shading)
 void ShallowWaterEngine::loadTerrainShading(int shading)
 {
 
-	//TODO: Make a for loop to load all bmp files in the texture directory.
-	std::string shading_filename = "";
-
-	// With any changes to the hardcoded values, check isTerraingTextureColormap(int)
-	switch (shading) {
-	case 0:
-		shading_filename = "Sand.bmp";
-        break;
-    case 1:
-        shading_filename = "Grass.bmp";
-        break;
-	case 2:
-        shading_filename = "Concrete.bmp";
-        break;
-	case 3:
-        shading_filename = "Tile1.bmp";
-        break;
-	case 4:
-        shading_filename = "Tile2.bmp";
-        break;
-	case 5:
-        shading_filename = "Tile3.bmp";
-        break;
-	case 6:
+	std::string shading_filename;
+    switch (NormalizeTerrainTexture(shading)) {
+    case TERRAIN_COLORMAP:
         shading_filename = "Colormap.bmp";
         break;
-	case 7:
+    case TERRAIN_CONTOURS:
         shading_filename = "Contours.bmp";
         break;
-	case 8:
+    case TERRAIN_CUSTOM:
         shading_filename = "Custom.bmp";
         break;
+    case TERRAIN_TOPO:
     default:
-        shading_filename = "Sand.bmp";
+        shading_filename = "topo.bmp";
         break;
     }
 
@@ -5378,8 +5358,15 @@ void ShallowWaterEngine::loadColormap(int shading)
 	case CUSTOM:
 		shading_filename = "custom.bmp";
         break;
+    case BLUE_COLORMAP:
+        shading_filename = "blue.bmp";
+        break;
+    case JET_X_COLORMAP:
+        shading_filename = "jetX.bmp";
+        break;
+    case BLUE_WHITE_RED_COLORMAP:
     default:
-        shading_filename = "parula.bmp";
+        shading_filename = "blue_white_red.bmp";
         break;
     }
     std::ifstream str((initSetting.exePath + "/graphics/colormaps/" + shading_filename).c_str(), std::ios::binary);

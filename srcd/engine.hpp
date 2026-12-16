@@ -65,7 +65,7 @@ public:
     void remesh(ResetType rt);   // call if mesh size changes.
 
 	void dumpBathymetryToFile(); // writes bathymetry to file.
-	void dumpInundationToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex); // writes inundation to file.
+	void dumpInundationToFile(ID3D11DeviceContext *context, ID3D11Texture2D *tex); // writes inundation to file.
     void dumpMaxWaveToFile(); // jewon
 
 	// call following camera move or window resize

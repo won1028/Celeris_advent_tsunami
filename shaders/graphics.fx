@@ -109,10 +109,8 @@ Texture2D<float4> txWater : register( t1 );
 
 Texture2D<float4> txNormal : register( t2 );
 
-// r = maxFlowDepth
-// g = unused
-// b = breaking
-Texture2D<float4> txAuxiliary1 : register( t4 );
+// Maximum flow depth (scalar, R32_FLOAT).
+Texture2D<float> txAuxiliary1 : register( t4 );
 
 
 
@@ -167,11 +165,9 @@ cbuffer MyConstBuffer : register( b0 )
 
 	int isGridOn; //passing bool as integer.
 
-	int is_dissipation_threshold_on; //passing bool as integer.
-	float dissipation_threshold;
-
 	float sqrt_sqrt_epsilon;
 	float drylandDepthOfInundation;
+    float graphics_pad;
 
 };
 
@@ -186,7 +182,7 @@ struct TERRAIN_PS_INPUT {
     float B : BOTTOM_HEIGHT;
 	float4 pos : SV_POSITION;      // clip space
     float2 tex_coord : TEXCOORD;
-	float4 auxiliary : INUNDATED;
+	float maxFlowDepth : INUNDATED;
 };
 
 struct WATER_PS_INPUT {
@@ -198,7 +194,7 @@ struct WATER_PS_INPUT {
 	float v : V_VELOCITY;   // v velocity
 	float vorticity : VORTICITY;
 	float B : BOTTOM_HEIGHT;
-	float4 auxiliary : AUXILIARY;
+	float maxFlowDepth : AUXILIARY;
 };
 
 struct SKYBOX_PS_INPUT {
@@ -216,7 +212,7 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
 	const int3 idx = int3(input.pos.x, input.pos.y, 0);
     const float B = txHeightfield.Load(idx).r;
     output.B = B;
-	output.auxiliary = float4(txAuxiliary1.Load(idx).r, 0, txAuxiliary1.Load(idx).b, 0);
+	output.maxFlowDepth = txAuxiliary1.Load(idx);
 
     // lookup texture values at the input point
     const int3 tpos = int3(input.pos.x, input.pos.y, 0);
@@ -263,7 +259,7 @@ float4 TerrainPixelShader( TERRAIN_PS_INPUT input ) : SV_Target
 		tex_colour = txGrass.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;
 	}
 
-	if(input.auxiliary.r > drylandDepthOfInundation && drylandDepthOfInundation > 0){
+	if(input.maxFlowDepth > drylandDepthOfInundation && drylandDepthOfInundation > 0){
 		tex_colour = float3(0.9,0,1);
 	}
 
@@ -290,7 +286,7 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
     const float3 ground_tex = txHeightfield.Load(idx);
     const float B =  ground_tex.r;
 	output.B = B;
-	output.auxiliary = float4(txAuxiliary1.Load(idx).r, txAuxiliary1.Load(idx).g, txAuxiliary1.Load(idx).b, txAuxiliary1.Load(idx).a);
+	output.maxFlowDepth = txAuxiliary1.Load(idx);
 
 
     // lookup the water level
@@ -369,15 +365,13 @@ float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 		} else if (water_shading == 5){ // vorticity
 			colormap_u = (input.vorticity - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		} else if (water_shading == 6){ // max eta
-			colormap_u = (input.auxiliary.r + input.B - water_colormap_min) / (water_colormap_max - water_colormap_min);
+			colormap_u = (input.maxFlowDepth + input.B - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		}
 
 		surface = txColormap.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;
     }
     if (isGridOn)
         surface = ApplyGridOverlay(surface, input.tex_coord);
-    if (is_dissipation_threshold_on)
-        surface += input.auxiliary.a;
     return float4(surface, 1);
 }
 

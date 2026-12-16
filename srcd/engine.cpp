@@ -195,11 +195,9 @@ namespace {
 
 		int isGridOn; //passing bool as integer.
 
-		int is_dissipation_threshold_on; //passing bool as integer.
-		float dissipation_threshold;
-
 		float sqrt_sqrt_epsilon;
 		float drylandDepthOfInundation;
+        float graphics_pad;
     };
 
 	struct WaveParam {
@@ -1305,13 +1303,18 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     myfile.close();
 }
 
-void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex)
+void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D11Texture2D *tex)
 {
  	const int nx = GetIntSetting("mesh_size_x");
 	const int ny = GetIntSetting("mesh_size_y");
 
-	context->CopyResource(staging, tex);
-	MapTexture m(*context, *staging);
+    // Maximum inundation is now a single-channel texture; allocate a matching
+    // readback texture only on demand, rather than using the RGBA state staging.
+    Coercri::ComPtrWrapper<ID3D11Texture2D> staging;
+    CreateTexture(device, nx + 4, ny + 4, nullptr, DXGI_FORMAT_R32_FLOAT,
+                  true, staging, nullptr, nullptr);
+    context->CopyResource(staging.get(), tex);
+    MapTexture m(*context, *staging.get());
 
 
 	time_t timer = time(0);
@@ -1336,7 +1339,7 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	for (int j = 2; j < ny + 2; ++j) {
 		for (int i = 2; i < nx + 2; ++i) {
 			const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
-			const float *p = reinterpret_cast<const float*>(q) + i * 4;
+			const float *p = reinterpret_cast<const float*>(q) + i;
 			myfile << p[0] << "\t" ;
 		}
 		myfile << "\n";
@@ -2390,7 +2393,7 @@ void ShallowWaterEngine::afterTimestep()
 	}
 
 	if (initSetting.saveInundation){
-		dumpInundationToFile(context, m_psFullSizeStagingTexture.get(), m_psAuxiliary1Texture.get());
+		dumpInundationToFile(context, m_psAuxiliary1Texture.get());
 		initSetting.saveInundation = false;
 	}
 
@@ -3513,7 +3516,7 @@ void ShallowWaterEngine::createTerrainTexture()
 				  GetIntSetting("mesh_size_x") + 4,
 				  GetIntSetting("mesh_size_y") + 4,
 				  0,  // initial data
-				  DXGI_FORMAT_R32G32B32A32_FLOAT,
+				  DXGI_FORMAT_R32_FLOAT,
 				  false,  // staging
 				  m_psAuxiliary1Texture,
 				  &m_psAuxiliary1TextureView,
@@ -3523,7 +3526,7 @@ void ShallowWaterEngine::createTerrainTexture()
 				  GetIntSetting("mesh_size_x") + 4,
 				  GetIntSetting("mesh_size_y") + 4,
 				  0,  // initial data
-				  DXGI_FORMAT_R32G32B32A32_FLOAT,
+				  DXGI_FORMAT_R32_FLOAT,
 				  false,  // staging
 				  m_psAuxiliary2Texture,
 				  &m_psAuxiliary2TextureView,
@@ -5151,6 +5154,7 @@ void ShallowWaterEngine::fillConstantBuffers()
     cb.ny_plus_1 = ny + 1;
 	cb.sqrt_sqrt_epsilon = sqrt(sqrt(abs(initSetting.epsilon)));
 	cb.drylandDepthOfInundation =  GetSetting("Inundated Area")? GetSetting("Flow Depth") : 0;
+    cb.graphics_pad = 0.0f;
 /*
 	cb.dx =  W / (nx - 1);
     cb.dy =  L / (ny - 1);

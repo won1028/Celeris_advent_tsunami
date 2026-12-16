@@ -430,9 +430,6 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     v.camera.x=c.number("camera.x",v.camera.x); v.camera.y=c.number("camera.y",v.camera.y);
     v.camera.z=c.number("camera.z",v.camera.z); v.camera.pitch=c.number("camera.pitch",v.camera.pitch);
     v.camera.yaw=c.number("camera.yaw",v.camera.yaw);
-    surface.showDissipation = c.value("graphics.show_dissipation", surface.showDissipation);
-    surface.dissipationThreshold = c.number("graphics.dissipation_threshold", surface.dissipationThreshold);
-    surface.whiteWaterDecay = c.number("graphics.whitewater_decay", surface.whiteWaterDecay);
     surface.autoInundationDepth = c.value("graphics.inundation_auto", surface.autoInundationDepth);
     surface.showInundatedArea = c.value("graphics.show_inundation", surface.showInundatedArea);
     surface.drylandDepthOfInundation = c.number("graphics.inundation_depth_m", surface.drylandDepthOfInundation);

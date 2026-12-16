@@ -184,9 +184,8 @@ Additional CML-to-TOML settings
   x_max, y_min, y_max are also accepted as inclusive physical texture indices
   (2 through nx+1 or ny+1). Legacy domain.hot_start_file, [full_domain] and
   [[output.ranges]] with output.range_log_step remain supported.
-* In [graphics], dissipationIntensity maps to show_dissipation,
-  dissipation_threshold, whitewater_decay. drylandDepthOfInundation maps
-  to inundation_auto, show_inundation, inundation_depth_m, inundation_max_m.
+* In [graphics], drylandDepthOfInundation maps to inundation_auto,
+  show_inundation, inundation_depth_m, inundation_max_m.
   Legacy optics keys are ambient, sun_altitude_deg, sun_azimuth_deg,
   fresnel_coefficient, refractive_index, attenuation_1 and attenuation_2.
   The unlit renderer accepts these settings for compatibility.

@@ -1265,20 +1265,7 @@ void readGraphicsInput_helper(TiXmlElement* root){
 					elem2->QueryIntAttribute("value", &value);
 					initSetting.graphics.surfaceShading.shadingVariable = value;
 				}
-				else if (elem2Name == "dissipationIntensity") {
-					bool show = 0;
-
-					elem2->QueryBoolAttribute("show", &show);
-					initSetting.graphics.surfaceShading.showDissipation = show;
-
-					float disspationThreshold = .25f;
-					float whiteWaterDecay = 0.1f;
-
-					elem2->QueryFloatAttribute("threshold", &disspationThreshold);
-					initSetting.graphics.surfaceShading.dissipationThreshold = disspationThreshold;
-					elem2->QueryFloatAttribute("decay", &whiteWaterDecay);
-					initSetting.graphics.surfaceShading.whiteWaterDecay = whiteWaterDecay;
-				} else if (elem2Name == "drylandDepthOfInundation"){
+				else if (elem2Name == "drylandDepthOfInundation"){
 					
 					bool autoInudationDepth = true;
 					elem2->QueryBoolAttribute("auto", &autoInudationDepth);

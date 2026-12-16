@@ -249,10 +249,6 @@ struct SurfaceShadingSetting{
 	bool showInundatedArea;
 	float drylandDepthOfInundation;
 
-	bool showDissipation;
-	float dissipationThreshold;
-	float whiteWaterDecay;
-
 	float colormapMin;
 	float colormapMax;
 	float minInundation; // for visualization purposes
@@ -267,11 +263,6 @@ struct SurfaceShadingSetting{
 		autoInundationDepth = true;
 		showInundatedArea = false;
 		drylandDepthOfInundation = 0.1; // 10 cm.
-		dissipationThreshold = 0.25;
-		whiteWaterDecay = 0.25;
-
-		showDissipation = false;
-
 		colormapMin = -1.0f;
 		colormapMax = 1.0f;
 		minInundation = 0.001; // 1 mm

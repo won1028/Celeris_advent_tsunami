@@ -107,10 +107,7 @@ LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 		//SetSettingD("use_sea_level", 1);
 		SetSettingD("Grid Scale", initSetting.graphics.gridScale);
 		SetSettingD("Grid", initSetting.graphics.gridOn);
-		SetSettingD("Dissipation Intensity", initSetting.graphics.surfaceShading.showDissipation);
 		SetSettingD("Inundated Area", initSetting.graphics.surfaceShading.showInundatedArea);
-		SetSettingD("Dissipation Threshold", initSetting.graphics.surfaceShading.dissipationThreshold);
-		SetSettingD("Whitewater Decay", initSetting.graphics.surfaceShading.whiteWaterDecay);
     }
 }
 

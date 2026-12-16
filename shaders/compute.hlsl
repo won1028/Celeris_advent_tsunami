@@ -238,11 +238,9 @@ Texture2D<float4> txV : register( t2 );
 
 Texture2D<float4> txNormal : register( t3 );
 
-// r = wasInudated
-Texture2D<float4> txAuxiliary1 : register( t3 );
-
-// r = maxFlowDepth, b = breaking
-Texture2D<float4> txAuxiliary2 : register( t4 );
+// Maximum flow depth (scalar, R32_FLOAT).
+Texture2D<float> txAuxiliary1 : register( t3 );
+Texture2D<float> txAuxiliary2 : register( t4 );
 
 // .r = 1 (w-flux)
 // .g = 2 (hu-flux)
@@ -291,7 +289,7 @@ struct PASS_1_OUTPUT {
     float4 u  : SV_TARGET1;    // {uN, uE, uS, uW}
     float4 v  : SV_TARGET2;    // {vN, vE, vS, vW}
     float4 n  : SV_TARGET3;    // {nX, nY, nZ, unused}
-	float4 aux: SV_TARGET4;    // (maxFlowDepth, unused, breaking, unused)
+	float aux : SV_TARGET4;    // maximum flow depth
 	float4 dxdynew : SV_TARGET5;    // (dxnew, dy_new, hbar_x, hbar_y)
 };
 
@@ -300,7 +298,7 @@ struct PASS_2_OUTPUT {
     float4 yflux : SV_TARGET1;   // {Hy1, Hy2, Hy3, unused}
 	float4 xfluxG : SV_TARGET2;   // {Hx1, Hx2, Hx3, unused}
 	float4 yfluxG : SV_TARGET3;   // {Hy1, Hy2, Hy3, unused}
-	float4 auxiliary : SV_TARGET4; //(MaxDepth, unused, unused, unused). The unused variables will be used for max v, u, and |V| later.
+	float auxiliary : SV_TARGET4; // maximum flow depth
 };
 
 struct PASS_2A_OUTPUT {
@@ -340,20 +338,16 @@ float MinMod(float a, float b, float c)
 }
 
 void Reconstruct(float west, float here, float east,
-                 out float out_west, out float out_east, out float standard_deviation)
+                 out float out_west, out float out_east)
 {
     // west, here, east = values of U_bar at j-1, j, j+1 (or k-1, k, k+1)
     // out_west, out_east = reconstructed values of U_west and U_east at (j,k)
-
-	//ST_: YOU MAY WANT TO ADD DISSPATION CORRECTION. LOOK INTO YOUR MATLAB CODE!
 
 	float z1 = TWO_THETA * (here - west);
 	float z2 = (east - west);
 	float z3 = TWO_THETA * (east - here);
     float dx_grad_over_two = 0.25f * MinMod(z1, z2, z3);
 
-	float mu = 0.5f * (z1 + z2 + z3) / 3.0f;
-	standard_deviation = sqrt(((z1 - mu)*(z1 - mu) + (z2 - mu)*(z2 - mu) + (z3 - mu)*(z3 - mu)) / 3.0f);
 	out_east = here + dx_grad_over_two;
     out_west = here - dx_grad_over_two;
 }
@@ -361,7 +355,7 @@ void Reconstruct(float west, float here, float east,
 void Reconstruct_Spherical( 			// jewon reconstruct
 	float west, float here, float east,
 	float d_west, float d_east,
-	out float out_west, out float out_east, out float standard_deviation)
+	out float out_west, out float out_east)
 {
 	const float sL = (here - west) / d_west;
 	const float sC = (east - west) / (d_west + d_east);
@@ -376,11 +370,6 @@ void Reconstruct_Spherical( 			// jewon reconstruct
 	out_west = here - d_west * dx_grad_over_two;
 	out_east = here + d_east * dx_grad_over_two;
 
-	const float mu = (z1 + z2 + z3) / 3.0f;
-	standard_deviation = sqrt(
-		((z1 - mu) * (z1 - mu)
-		+ (z2 - mu) * (z2 - mu)
-		+ (z3 - mu) * (z3 - mu)) / 3.0f);
 }
 
 
@@ -632,43 +621,32 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
     float4 hu;   // {huN, huE, huS, huW}
     float4 hv;   // {hvN, hvE, hvS, hvW}
 
-	float max_sd2 = 0.0f;
-	float temp_sd2 = 0.0f;
-
-    // Reconstruct(in_west.r, in_here.r, in_east.r, w.a, w.g, temp_sd2);
-	// max_sd2 = temp_sd2 * one_over_dx;
-	// Reconstruct(in_south.r, in_here.r, in_north.r, w.b, w.r, temp_sd2);
-    // max_sd2 = atan(max(max_sd2, temp_sd2 * one_over_dy));
+    // Reconstruct(in_west.r, in_here.r, in_east.r, w.a, w.g);
+	// Reconstruct(in_south.r, in_here.r, in_north.r, w.b, w.r);
 
 	// float4 wL;
 	// float4 wR;
 	// float4 wD;
 	// float4 wU;
 
-	// Reconstruct(in_west2, in_west.r, in_here.r, wL.a, wL.g, temp_sd2);
-	// max_sd2 = temp_sd2 * one_over_dx;
-	// Reconstruct(in_south2, in_south.r, in_here.r, wD.b, wD.r, temp_sd2);
-	// max_sd2 = atan(max(max_sd2, temp_sd2 * one_over_dy));
-	// Reconstruct(in_here.r, in_east.r, in_east2, wR.a, wR.g, temp_sd2);
-	// max_sd2 = temp_sd2 * one_over_dx;
-	// Reconstruct(in_here.r, in_north.r, in_north2, wU.b, wU.r, temp_sd2);
-	// max_sd2 = atan(max(max_sd2, temp_sd2 * one_over_dy));
+	// Reconstruct(in_west2, in_west.r, in_here.r, wL.a, wL.g);
+	// Reconstruct(in_south2, in_south.r, in_here.r, wD.b, wD.r);
+	// Reconstruct(in_here.r, in_east.r, in_east2, wR.a, wR.g);
+	// Reconstruct(in_here.r, in_north.r, in_north2, wU.b, wU.r);
 
-    // Reconstruct(in_west.g, in_here.g, in_east.g, hu.a, hu.g, temp_sd2);
-    // Reconstruct(in_south.g, in_here.g, in_north.g, hu.b, hu.r, temp_sd2);
+    // Reconstruct(in_west.g, in_here.g, in_east.g, hu.a, hu.g);
+    // Reconstruct(in_south.g, in_here.g, in_north.g, hu.b, hu.r);
 
-    // Reconstruct(in_west.b, in_here.b, in_east.b, hv.a, hv.g, temp_sd2);
-    // Reconstruct(in_south.b, in_here.b, in_north.b, hv.b, hv.r, temp_sd2);
+    // Reconstruct(in_west.b, in_here.b, in_east.b, hv.a, hv.g);
+    // Reconstruct(in_south.b, in_here.b, in_north.b, hv.b, hv.r);
 
 	Reconstruct_Spherical(in_west.r, in_here.r, in_east.r, // jewon reconstruct
 						dx_global_sph, dx_global_sph,
-						w.a, w.g, temp_sd2);
-	max_sd2 = max(max_sd2, temp_sd2);
+						w.a, w.g);
 
 	Reconstruct_Spherical(in_south.r, in_here.r, in_north.r,
 						dy_global_sph, dy_global_sph,
-						w.b, w.r, temp_sd2);
-	max_sd2 = max(max_sd2, temp_sd2);
+						w.b, w.r);
 
 	float4 wL;
 	float4 wR;
@@ -677,39 +655,35 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
 	Reconstruct_Spherical(in_west2, in_west.r, in_here.r,
 						dx_global_sph, dx_global_sph,
-						wL.a, wL.g, temp_sd2);
-	max_sd2 = max(max_sd2, temp_sd2);
+						wL.a, wL.g);
 
 	Reconstruct_Spherical(in_south2, in_south.r, in_here.r,
 						dy_global_sph, dy_global_sph,
-						wD.b, wD.r, temp_sd2);
-	max_sd2 = max(max_sd2, temp_sd2);
+						wD.b, wD.r);
 
 	Reconstruct_Spherical(in_here.r, in_east.r, in_east2,
 						dx_global_sph, dx_global_sph,
-						wR.a, wR.g, temp_sd2);
-	max_sd2 = max(max_sd2, temp_sd2);
+						wR.a, wR.g);
 
 	Reconstruct_Spherical(in_here.r, in_north.r, in_north2,
 						dy_global_sph, dy_global_sph,
-						wU.b, wU.r, temp_sd2);
-	max_sd2 = max(max_sd2, temp_sd2);
+						wU.b, wU.r);
 
 	Reconstruct_Spherical(in_west.g, in_here.g, in_east.g,
 						dx_global_sph, dx_global_sph,
-						hu.a, hu.g, temp_sd2);
+						hu.a, hu.g);
 
 	Reconstruct_Spherical(in_south.g, in_here.g, in_north.g,
 						dy_global_sph, dy_global_sph,
-						hu.b, hu.r, temp_sd2);
+						hu.b, hu.r);
 
 	Reconstruct_Spherical(in_west.b, in_here.b, in_east.b,
 						dx_global_sph, dx_global_sph,
-						hv.a, hv.g, temp_sd2);
+						hv.a, hv.g);
 
 	Reconstruct_Spherical(in_south.b, in_here.b, in_north.b,
 						dy_global_sph, dy_global_sph,
-						hv.b, hv.r, temp_sd2);
+						hv.b, hv.r);
 
 	float4 h;
 	float hbar = in_here.r - B_here;
@@ -802,13 +776,11 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
     normal.z = 2;
 	normal = normalize(normal);
 
-	float maxInundatedDepth = max((h.r + h.g + h.b + h.a)/4.0f, txAuxiliary1.Load(idx).r);
+	float maxInundatedDepth = max((h.r + h.g + h.b + h.a)/4.0f, txAuxiliary1.Load(idx));
 
     output.n = float4(normal.x, normal.y, normal.z, 0);
 
-	float breaking_white = txAuxiliary1.Load(idx).a;
-    // output.aux = float4(maxInundatedDepth, 0, max_sd2, breaking_white);
-	output.aux = float4(maxInundatedDepth, 0, atan(max_sd2), breaking_white); // jewon reconstruct
+	output.aux = maxInundatedDepth;
 	output.dxdynew = float4(dx_local_sph, dy_local, 0.5f * (h.g + h.a) * dx_local_sph / dx_global_sph, 0.5f * (h.r + h.b) * dy_local / dy_global); // dxnew, dynew, hx, hy
 //	output.tempt = float4(max(txBottom.Load(idx).g, txBottom.Load(idx + int3(1, 0, 0)).g) - 0.35f, 0, 0, 0);
 	// output.tempt = float4(dy_local, 0, 0, 0);
@@ -935,10 +907,7 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		h_here.r * (half_g * h_here.r),
 		hS_north * vS_north - h_here.r * v_here.r);
 
-	float breaking_white = txAuxiliary2.Load(idx).a;
-
-	// max_sd2 (i.e. b) varies in every time step, unlike r0
-	output.auxiliary = float4(txAuxiliary2.Load(idx).r, 0, txAuxiliary2.Load(idx).b, breaking_white);
+	output.auxiliary = txAuxiliary2.Load(idx);
     return output;
 }
 

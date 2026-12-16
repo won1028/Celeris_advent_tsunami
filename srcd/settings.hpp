@@ -16,7 +16,7 @@
  *   Copyright (C) 2012, Stephen Thompson.
  *
  *   This file is part of Celeris software. Celeris is an interactive
- *	 Boussinesq-type, coastal wave solver and visualizer. 
+ *	 Boussinesq-type, coastal wave solver and visualizer.
  *
  *   Celeris is free software: you can redistribute it
  *   and/or modify it under the terms of the GNU General Public
@@ -79,7 +79,6 @@ enum LeftMouseSettings {
     LM_STIR_WATER,
     LM_RAISE_TERRAIN,
     LM_LOWER_TERRAIN,
-	LM_ADD_SCALAR // SOON
 };
 
 
@@ -137,7 +136,7 @@ struct IrregularWaveSpectrumSetting {
 struct FlowParameters {
 	float w;
 	float hu;
-	float hv; 
+	float hv;
 };
 
 
@@ -196,7 +195,7 @@ struct Range {
 
 // a soliton is a solitary wave
 struct Soliton{
-	
+
 	float param_h;
 	float theta;
 	float length;
@@ -242,11 +241,11 @@ struct SurfaceShadingSetting{
 		drylandDepthOfInundation = 0.1; // 10 cm.
 		dissipationThreshold = 0.25;
 		whiteWaterDecay = 0.25;
-		
+
 		showDissipation = false;
 
-		colormapMin = -1.0f;	
-		colormapMax = 1.0f;	
+		colormapMin = -1.0f;
+		colormapMax = 1.0f;
 		minInundation = 0.001; // 1 mm
 		maxInundation = 1; // 1 m
 	}
@@ -261,8 +260,8 @@ struct TerrainTextureSetting{
 	TerrainTextureSetting(){
 		type = 0; // 0 is SAND
 		autoColormap = true;
-		colormapMin = -1.0f;	
-		colormapMax = 1.0f;	
+		colormapMin = -1.0f;
+		colormapMax = 1.0f;
 	}
 };
 
@@ -287,7 +286,7 @@ struct GraphicsSetting{
 	SurfaceShadingSetting surfaceShading;
 	TerrainTextureSetting terrainTexture;
 	int skyboxType;
-	
+
 	Lighting lighting;
 
 	bool gridOn;
@@ -365,7 +364,7 @@ struct OkadaSetting {
 };
 
 struct InitSetting {
-	
+
 	//name
 	std::string project_name;
 
@@ -380,9 +379,9 @@ struct InitSetting {
 
 	bool rereadBathy;
 	TideSurgeSLR tideSurgeSLR;
-	
+
 	std::string logPath;
-	
+
 	//Model
 	bool isBoussinesq;
 	bool isCartesianGrid;
@@ -390,12 +389,12 @@ struct InitSetting {
 	float theta;
 	float friction;
 	int isManning; // 1 is manning, anything else is quadratic.
-	
+
 	int correctionStepsNum;
 	float timestep;
 	int timesteps_per_frame;
 	float simulationTime;
-	// min_timestep_ratio*timestep is the minimum timestep targeted 
+	// min_timestep_ratio*timestep is the minimum timestep targeted
 	// in the adaptive timestepping scheme.
 	float min_timestep_ratio;
 	float exponential_moving_average_alpha;
@@ -427,13 +426,13 @@ struct InitSetting {
 	BoundarySetting eastBoundary;
 	BoundarySetting southBoundary;
 	BoundarySetting northBoundary;
-	
+
 	//solitary waves
 	static const int MAX_NUM_SOLITARY = 100;
 	Soliton solitons[MAX_NUM_SOLITARY];
 	int countOfSolitons;
 	bool is_there_new_solitary_wave;
-	
+
 	//Log
     bool hasDomainGeo = false;
     double minLonDeg = 0, minLatDeg = 0, dLonDeg = 0, dLatDeg = 0;
@@ -481,7 +480,7 @@ struct InitSetting {
 		rereadBathy = true;
 
 		logPath = "NA";
-		
+
 		//Model
 		isBoussinesq  = true;
 		isCartesianGrid = false;
@@ -508,7 +507,7 @@ struct InitSetting {
 		//Initial eta
 		okada_enabled = false; // jewon
 		okada_faults.clear(); // jewon
-		
+
 		//WaveMaker
 		XAXIS = 1;
 		YAXIS = 0;
@@ -521,11 +520,11 @@ struct InitSetting {
 		eastBoundary = BoundarySetting ();
 		southBoundary = BoundarySetting ();
 		northBoundary = BoundarySetting ();
-		
+
 		//solitary waves
 		countOfSolitons = 0;
 		is_there_new_solitary_wave = false;
-		
+
 		//Log
 		doLog = false;
 		logStep = 100;

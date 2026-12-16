@@ -66,7 +66,7 @@ VS_OUTPUT LeftMouseVertexShader(VS_INPUT input)
     VS_OUTPUT output;
 
     output.tex_idx = scale * input.pos + bias;
-    
+
     output.pos.x = output.tex_idx.x * two_over_nx_plus_four - 1;
     output.pos.y = 1 - output.tex_idx.y * two_over_ny_plus_four;
     output.pos.z = 0.5f;
@@ -90,8 +90,6 @@ float4 LeftMousePixelShader(VS_OUTPUT input) : SV_TARGET
 	float old_h = old_w - B;
 	float new_w = max(B, old_w + dh);
 	float new_h = new_w - B;
-	float old_hc = current.a; // SOON
-	float new_hc = old_hc + dc; // SOON
 
     // crude velocity calculation. no need to do the full "epsilon" treatment, we will just put a min on
     // old_h, which has the effect of lowering the velocity if h is currently small.
@@ -100,6 +98,6 @@ float4 LeftMousePixelShader(VS_OUTPUT input) : SV_TARGET
     float old_v = current.b / limited_old_h;
     float new_hu = new_h * old_u;
     float new_hv = new_h * old_v;
-    
-	return float4(new_w, new_hu, new_hv, new_hc); // SOON
+
+	return float4(new_w, new_hu, new_hv); // SOON
 }

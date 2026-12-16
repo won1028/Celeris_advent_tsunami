@@ -16,7 +16,7 @@
  *   Copyright (C) 2012, Stephen Thompson.
  *
  *   This file is part of Celeris software. Celeris is an interactive
- *	 Boussinesq-type, coastal wave solver and visualizer. 
+ *	 Boussinesq-type, coastal wave solver and visualizer.
  *
  *   Celeris is free software: you can redistribute it
  *   and/or modify it under the terms of the GNU General Public
@@ -85,7 +85,7 @@
 #endif
 
 // Turning off USE_KP07 activates an experimental Lax-Wendroff solver.
-// Unfortunately this is buggy and unstable currently, so leaving USE_KP07 
+// Unfortunately this is buggy and unstable currently, so leaving USE_KP07
 // on is recommended.
 #define USE_KP07
 
@@ -111,18 +111,18 @@ namespace {
     }
 
 
-	
+
 	void solitaryWave (const float waterDepth, const float param_H, const float theta, const float x_zero, const float y_zero, float x, float y, float *eta, float *hu, float *hv){
-		
+
 		const float param_K = sqrt(0.75f * abs(param_H)/pow(waterDepth,3));
 		const float param_C = sqrt (GetSetting("gravity") * (param_H+waterDepth));
-		
+
 		const float temp_eta = param_H * 1.0f/pow(cosh(param_K * ((x - x_zero) * cos(theta) + (y - y_zero) * sin(theta))),2);
 		*eta =  temp_eta; // stillwater elevation is asumed to be zero. this is eta!
 		*hu = ( param_C * cos(theta) * temp_eta);
 		*hv = ( param_C * sin(theta) * temp_eta);
 	}
-    
+
     class MapTexture {
     public:
         MapTexture(ID3D11DeviceContext &cxt, ID3D11Texture2D & tex)
@@ -145,8 +145,8 @@ namespace {
     private:
         ID3D11DeviceContext &context;
         ID3D11Texture2D &texture;  // must be a staging texture
-    };                   
-    
+    };
+
     // VS input for water/terrain rendering
     struct MeshVertex {
         int x, y;
@@ -156,8 +156,8 @@ namespace {
     struct MyConstBuffer {
 
 
-        XMMATRIX tex_to_clip;   // transforms (tex_x, tex_y, world_z, 1) into clip space 
-        XMFLOAT3 light_dir;         // in world space 
+        XMMATRIX tex_to_clip;   // transforms (tex_x, tex_y, world_z, 1) into clip space
+        XMFLOAT3 light_dir;         // in world space
         float ambient;
         XMFLOAT3 eye_mult;
         float pack6;
@@ -169,12 +169,12 @@ namespace {
         float world_mult_x, world_mult_y, world_trans_x, world_trans_y;
         float world_to_grass_tex_x, world_to_grass_tex_y;
         float grass_tex_of_origin_x, grass_tex_of_origin_y;
-		
+
         float fresnel_coeff, fresnel_exponent;
         float specular_intensity, specular_exponent;
         float refractive_index;
         float attenuation_1, attenuation_2;
-        
+
         int nx_plus_1, ny_plus_1;
 		//float dx, dy;
 
@@ -186,7 +186,7 @@ namespace {
 
 		int water_shading;
 		int terrain_shading;
-		
+
 		float water_colormap_min;
 		float water_colormap_max;
 
@@ -200,7 +200,7 @@ namespace {
 
 		float sqrt_sqrt_epsilon;
 		float drylandDepthOfInundation;
-    };    
+    };
 
 	struct WaveParam {
 		float amplitude, period, theta, phase;
@@ -232,21 +232,6 @@ namespace {
 		int isManning;
 		float seaLevel;
 
-		float dissipation_threshold; // For visualization purposes, not simulation.
-		float whiteWaterDecayRate; // For visualization purposes, not simulation.
-
-		float Khx; // SOON
-		float Khy; // SOON
-		float delta_br; // SOON
-		float Cx1; // SOON
-		float Cy1; // SOON
-		float Cx2; // SOON
-		float Cy2; // SOON
-		float Ci; // SOON
-		int isScalarOn; // SOON
-
-		float CSC;
-
 		int NumberOfMakingWaves; // SOON
 		WaveParam   wavesMaking[1000]; // SOON
 
@@ -263,7 +248,7 @@ namespace {
 		float pad_bouss1;
 		float pad_bouss2;
     };
-	
+
 
     // Const buffer used for boundary conditions
     struct BoundaryConstBuffer {
@@ -274,10 +259,10 @@ namespace {
         int reflect_x, reflect_y;
 		int northBoundaryWidth, eastBoundaryWidth, westBoundaryWidth, southBoundaryWidth;
 		float northSeaLevel, eastSeaLevel, westSeaLevel, southSeaLevel;
-		float eastAmplitude_or_eta, eastPeriod_or_hu, eastTheta_or_hv, eastPhase_or_hc; // SOON
-		float westAmplitude_or_eta, westPeriod_or_hu, westTheta_or_hv, westPhase_or_hc; // SOON
-		float northAmplitude_or_eta, northPeriod_or_hu, northTheta_or_hv, northPhase_or_hc; // SOON
-		float southAmplitude_or_eta, southPeriod_or_hu, southTheta_or_hv, southPhase_or_hc; // SOON
+		float eastAmplitude_or_eta, eastPeriod_or_hu, eastTheta_or_hv; // SOON
+		float westAmplitude_or_eta, westPeriod_or_hu, westTheta_or_hv; // SOON
+		float northAmplitude_or_eta, northPeriod_or_hu, northTheta_or_hv; // SOON
+		float southAmplitude_or_eta, southPeriod_or_hu, southTheta_or_hv; // SOON
         int solid_wall_flag;
         int inflow_x_min, inflow_x_max;
         float sea_level, inflow_height, inflow_speed;
@@ -302,7 +287,7 @@ namespace {
 					wavesSouth[MAX_NUM_OF_IRREGULAR_WAVES],
 					wavesNorth[MAX_NUM_OF_IRREGULAR_WAVES];
 		int numberOfWavesWest, numberOfWavesEast, numberOfWavesSouth, numberOfWavesNorth; // This is the number of sinewaves to be superposed.
-	}; 
+	};
 
 	struct IrregularWavesColumnRowConstBuffer{
 		int columnNumber;
@@ -311,13 +296,13 @@ namespace {
 
 	// Const buffer for adding solitary wave.
 	struct SolitaryWaveConstBuffer{
-		
+
 		float g;
-	
+
 		float dx;
 		float dy;
 
-		float param_H; 
+		float param_H;
 		float x_zero;
 		float y_zero;
 		float theta;
@@ -350,7 +335,7 @@ namespace {
         float divide_by_h = sqrt(2.0f) * h / sqrt(h4 + std::max(h4, epsilon));
         return divide_by_h * hu;
     }
-    
+
     void CompileShader(const char *filename,
                        const char *entry_point,
                        const char *profile,
@@ -363,7 +348,7 @@ namespace {
 
         ID3DBlob *output_blob = 0;
         ID3DBlob *error_blob = 0;
-        
+
         HRESULT hr = D3DX11CompileFromFile(filename,
                                            0,   // defines
                                            0,   // include handler
@@ -378,7 +363,7 @@ namespace {
 
         compiled_code.reset(output_blob);
         Coercri::ComPtrWrapper<ID3DBlob> error_sentinel(error_blob);
-        
+
         if (FAILED(hr)) {
             std::string msg = "D3DX11CompileFromFile failed";
             if (error_blob) {
@@ -450,7 +435,7 @@ namespace {
         ID3D11Texture2D *texture;
         resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
         Coercri::ComPtrWrapper<ID3D11Texture2D> psTexture(texture);
-		
+
         GetTextureSize(texture, width, height);
     }
 
@@ -474,7 +459,7 @@ namespace {
             sd.Format = td.Format;
             sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
             sd.Texture2D.MipLevels = td.MipLevels;
-            
+
             ID3D11ShaderResourceView *pSRV;
             hr = device->CreateShaderResourceView(pTexture, &sd, &pSRV);
             if (FAILED(hr)) {
@@ -488,7 +473,7 @@ namespace {
             memset(&rd, 0, sizeof(rd));
             rd.Format = td.Format;
             rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-            
+
             ID3D11RenderTargetView *rtv;
             HRESULT hr = device->CreateRenderTargetView(pTexture, &rd, &rtv);
             if (FAILED(hr)) {
@@ -497,7 +482,7 @@ namespace {
             out_rtv->reset(rtv);
         }
     }
-    
+
 
     // Creates a texture, with optional initial data,
     // and creates optional shader resource view, and optional render target view
@@ -547,7 +532,7 @@ namespace {
     {
         return (y * width + x)*4 + component;
     }
-    
+
     // creates an IMMUTABLE texture and auto generates the mip maps.
     void CreateTextureWithMips(ID3D11Device *device,
                                int width,
@@ -583,14 +568,14 @@ namespace {
 
             pixels[level].resize(width*height*4);
             unsigned char * out = &pixels[level][0];
-            
+
             const unsigned char * in;
             if (level == 1) {
                 in = initial_data;
             } else {
                 in = &pixels[level-1][0];
             }
-            
+
             for (int y = 0; y < height; ++y) {
                 for (int x = 0; x < height; ++x) {
                     for (int component = 0; component < 4; ++component) {
@@ -613,15 +598,15 @@ namespace {
 
         CreateTextureImpl(device, td, &srd[0], out_tex, &out_view, 0);
     }
-    
-    void CreateSimBuffer(ID3D11Device *device, Coercri::ComPtrWrapper<ID3D11Buffer> &vert_buf, 
+
+    void CreateSimBuffer(ID3D11Device *device, Coercri::ComPtrWrapper<ID3D11Buffer> &vert_buf,
                          int i_left, int i_top, int i_right, int i_bottom)
     {
         // assumes viewport of (nx+4) * (ny+4),
         // and renders all pixels from (left,top) (inclusive) to (right,bottom) (exclusive).
-         
+
         // the tex coords sent to the pixel shader are e.g. (0.5f, 0.5f) for the top left pixel in the render target.
-        
+
         const float left = float(i_left);
         const float right = float(i_right);
         const float top = float(i_top);
@@ -635,7 +620,7 @@ namespace {
             right, bottom,
             left, bottom
         };
-                
+
         // create the vertex buffer
         D3D11_BUFFER_DESC bd;
         memset(&bd, 0, sizeof(bd));
@@ -646,7 +631,7 @@ namespace {
         D3D11_SUBRESOURCE_DATA sd;
         memset(&sd, 0, sizeof(sd));
         sd.pSysMem = &vertices[0];
-        
+
         ID3D11Buffer *pBuffer;
         HRESULT hr = device->CreateBuffer(&bd, &sd, &pBuffer);
         if (FAILED(hr)) {
@@ -659,9 +644,9 @@ namespace {
     {
         return (x + 15) & (~15);
     }
-	
+
 	void setTimeIntegrationScheme(ID3D11DeviceContext *context, TimeIntegrationScheme *ts, ID3D11Buffer *cbuffer){
-		
+
 		TimeIntegrationConstBuffer t_cBuffer;
 		t_cBuffer.tScheme = (int) (*ts);
 
@@ -1009,11 +994,11 @@ namespace {
 	}
 
 	void st_DumpToFileForDebug(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, int nx, int ny)
-	{ 
+	{
 		context->CopyResource(staging, tex);
 		MapTexture m(*context, *staging);
 
-		std::string fileName = initSetting.exePath + "/" + "debug.txt";	
+		std::string fileName = initSetting.exePath + "/" + "debug.txt";
 		std::ofstream myfile;
 		if (!myfile.is_open()){
 			myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -1038,7 +1023,7 @@ namespace {
         sky = k * std::sin(kdir);
         so = GetSetting(string("so") + c);
     }
-	
+
 }
 
 namespace {
@@ -1212,7 +1197,7 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
     //createBlendState();
     loadSkybox(2); // 2 is the default skybox.
     setupMousePicking();
-    
+
     // remesh already initializes terrain and state. Avoid the extra FP32
     // w -> h -> w round trip so eta_init matches the first solver state.
     remesh(R_MESH);
@@ -1232,15 +1217,15 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
     fillTerrainTextureLite();
     setMinMaxSetting();
     if (initSetting.tomlCase) resolveGeographicRanges();
-	//ST_: I added createShadersAndInputLayout to make all the shaders each time we remesh. 
+	//ST_: I added createShadersAndInputLayout to make all the shaders each time we remesh.
 	createShadersAndInputLayout();
 	createSimTextures(reset_type);
 
-	
+
 	myTimestep_count = 0;
 	initSetting.initialized_timesteps = false;
 	total_time = 0;
-	
+
 }
 int ShallowWaterEngine::st_getCountOfMatrices(int n){   //returns the number of matrices for Cyclic Reduction
     int countOfMatrices = 1;
@@ -1260,9 +1245,9 @@ int ShallowWaterEngine::st_getCountOfMatrices(int n){   //returns the number of 
 // 	struct tm * now = localtime(&timer);
 // 	std::ostringstream s;
 // 	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
-	
 
-// 	std::string fileName = initSetting.logPath + "/" + s.str() +".cbf";	
+
+// 	std::string fileName = initSetting.logPath + "/" + s.str() +".cbf";
 // 	std::ofstream myfile;
 // 	if (!myfile.is_open()){
 // 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -1324,7 +1309,7 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 {
  	const int nx = GetIntSetting("mesh_size_x");
 	const int ny = GetIntSetting("mesh_size_y");
-		
+
 	context->CopyResource(staging, tex);
 	MapTexture m(*context, *staging);
 
@@ -1333,9 +1318,9 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	struct tm * now = localtime(&timer);
 	std::ostringstream s;
 	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
-	
 
-	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-inundation",{".txt"}) + ".txt";	
+
+	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-inundation",{".txt"}) + ".txt";
 	std::ofstream myfile;
 	if (!myfile.is_open()){
 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -1545,7 +1530,7 @@ void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float
     camera_x = x;
     camera_y = y;
     camera_z = z;
-    
+
     vp_width = vw;
     vp_height = vh;
 
@@ -1572,39 +1557,39 @@ void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float
         yaw = 0;
         far_plane_dist = std::max(far_plane_dist, camera_z - bottom + distance);
     }
-    
+
     fillConstantBuffers();
-}    
+}
 
 void ShallowWaterEngine::timestep()
 {
     ///// Allow only a certain number of timesteps for debugging
 #if 0
 	static bool debug_flag = true;
-	
+
 	if(timestep_count == 0){
-		debug_flag = true;	
+		debug_flag = true;
 	}
 	if (debug_flag) return;
 #endif
     /////////////////////////////////////
     /*
 	boost::shared_ptr<Coercri::Timer> timer(new Coercri::GenericTimer);
-	
+
 	float tr=GetSetting("time_ratio");
 	float ta=GetSetting("time_acceleration");
 	float myAlpha=(tr-ta);
 	if (myAlpha<1){
 		myAlpha=abs(myAlpha)*myAlpha;
 	}
-	
+
 	myDelay+=myAlpha*(realworld_timestep-myDelay)/100.0f;
 	if(myDelay<0){
 		myDelay=0;
 	}
 	*/
 	//timer->sleepMsec(1000.0f*myDelay);
-	
+
     if (timestep_count == 1 && total_time == 0 && initSetting.tomlCase &&
         (initSetting.fullDomainLog || initSetting.doLog || initSetting.countOfRanges>0)) {
         st_DumpToFile(context,m_psFullSizeStagingTexture.get(),m_psSimTexture[sim_idx].get(),
@@ -1666,14 +1651,14 @@ void ShallowWaterEngine::timestep()
 	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[19].get(); // SOON
 
     // Common Settings
-    
+
     context->ClearState();
 
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->IASetInputLayout(m_psSimInputLayout.get());
 
     context->VSSetShader(m_psSimVertexShader.get(), 0, 0);
-    
+
     D3D11_VIEWPORT vp;
     memset(&vp, 0, sizeof(vp));
     const int nx = GetIntSetting("mesh_size_x");
@@ -1698,7 +1683,7 @@ void ShallowWaterEngine::timestep()
 
 	const int countOfMatricesXdirection = st_getCountOfMatrices(nx);
 	const int countOfMatricesYdirection = st_getCountOfMatrices(ny);
-    
+
 	if (bootstrap_needed) {
         // Pass 1
         // read: old_state; bottom
@@ -1710,7 +1695,7 @@ void ShallowWaterEngine::timestep()
 
         vert_buf = m_psSimVertexBuffer11.get();
         context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-        
+
 		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, c_target, normal_target, auxiliary2_target, dxdynew_target};//, tempt_target}; // SOON
 		context->OMSetRenderTargets(7, &p1_tgt[0], 0);
 
@@ -1720,7 +1705,7 @@ void ShallowWaterEngine::timestep()
 		context->PSSetShaderResources(3, 1, &auxiliary1_tex);
 		context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 
-        context->Draw(6, 0);    
+        context->Draw(6, 0);
 
         bootstrap_needed = false;
     }
@@ -1731,7 +1716,7 @@ void ShallowWaterEngine::timestep()
 
 	// xflux and yflux are used as scratch texture elsewhere. Here we reset them to (0,0,0,0). Note that D1x[0] and D1y[0] are never used in this code, so they are all (0,0,0,0).
 	// context->CopyResource(m_psSimTexture[4].get(),
-	// 					  st_psTriDigTexture_D1x[0].get()); 
+	// 					  st_psTriDigTexture_D1x[0].get());
 	// context->CopyResource(m_psSimTexture[5].get(),
 	// 					  st_psTriDigTexture_D1y[0].get());
 	// context->CopyResource(m_psSimTexture[17].get(),
@@ -1746,7 +1731,7 @@ void ShallowWaterEngine::timestep()
 
     vert_buf = m_psSimVertexBuffer10.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-	
+
 	context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
     context->PSSetShaderResources(1, 1, &u_tex);
     context->PSSetShaderResources(2, 1, &v_tex);
@@ -1800,7 +1785,7 @@ void ShallowWaterEngine::timestep()
 
     context->PSSetShaderResources(0, 1, &pNULL); // unbind new_state_or_h_target so we can set it as output.
 
-	ID3D11RenderTargetView * p3_tgt[] = { new_state_or_h_target, scratch_gradients_target, F_G_star_scratch_gradients_target}; // SOON 
+	ID3D11RenderTargetView * p3_tgt[] = { new_state_or_h_target, scratch_gradients_target, F_G_star_scratch_gradients_target}; // SOON
 	context->OMSetRenderTargets(3, &p3_tgt[0], 0);
 	context->PSSetShader(m_psSimPixelShader[2].get(), 0, 0);
 
@@ -1816,7 +1801,7 @@ void ShallowWaterEngine::timestep()
 	// ID3D11ShaderResourceView * ABCx_tex = st_psTriDigTextureView_ABCx[0].get();
 	// ID3D11ShaderResourceView * ABCy_tex = st_psTriDigTextureView_ABCy[0].get();
     context->PSSetShaderResources(0, 1, &old_state_tex);
-    context->PSSetShaderResources(1, 1, &bottom_tex);	
+    context->PSSetShaderResources(1, 1, &bottom_tex);
     context->PSSetShaderResources(2, 1, &xflux_tex);
     context->PSSetShaderResources(3, 1, &yflux_tex);
 	context->PSSetShaderResources(4, 1, &old_gradients_tex);
@@ -1850,7 +1835,7 @@ void ShallowWaterEngine::timestep()
 	}
 
     context->Draw(6, 0);
-	
+
 	if (timeScheme == predictor || timeScheme == predictor_adaptive){
 		context->CopyResource(m_psSimTexture[predicted_index].get(),
 							  m_psSimTexture[scratch_index].get());
@@ -1866,7 +1851,7 @@ void ShallowWaterEngine::timestep()
 
 	// Run cyclic reduce on D1x (0) and get D1x(1). D1x(0) is read from new_state_or_h_tex
 	//Note that here we have already set ABCx_tex = st_psTriDigTextureView_ABCx[0].get();
-	
+
 	ID3D11RenderTargetView * D1x_target = st_psTriDigRenderTargetView_D1x[1].get();
 
     vert_buf = st_psCyclicReductionX_VertexBuffer[1].get();
@@ -1876,12 +1861,12 @@ void ShallowWaterEngine::timestep()
 	context->PSSetShader(st_psCyclicReduceDx_PixelShader.get(), 0, 0);
 	context->PSSetShaderResources(6, 1, &ABCx_tex);
 	context->PSSetShaderResources(1, 1, &new_state_or_h_tex);
-	
+
 	context->Draw(6, 0);
 
 	// Run cyclic reduce on rest of D1x (i) and get D1x(i+1)
 
-	for(int i=2;i<countOfMatricesXdirection;++i){	
+	for(int i=2;i<countOfMatricesXdirection;++i){
 		//getting some pointers to resources and targets!
 		ID3D11ShaderResourceView * ABCx_tex = st_psTriDigTextureView_ABCx[i-1].get();
 		ID3D11ShaderResourceView * D1x_tex = st_psTriDigTextureView_D1x[i-1].get();
@@ -1895,15 +1880,15 @@ void ShallowWaterEngine::timestep()
 		context->PSSetShader(st_psCyclicReduceDx_PixelShader.get(), 0, 0);
 		context->PSSetShaderResources(6, 1, &ABCx_tex);
 		context->PSSetShaderResources(1, 1, &D1x_tex);
-		
+
 		context->Draw(6, 0);
     }
-    
+
 	// Run cyclic reduce on D1y(0) and get D1y(1). D1y(0) is read from new_state_or_h_tex
 	// Note that here we have ABCy_tex = st_psTriDigTextureView_ABCy[0].get();
 
 	ID3D11RenderTargetView * D1y_target = st_psTriDigRenderTargetView_D1y[1].get();
-	
+
     vert_buf = st_psCyclicReductionY_VertexBuffer[1].get();
 	context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 	ID3D11RenderTargetView * D1y_tgt[] = {D1y_target,0};
@@ -1911,13 +1896,13 @@ void ShallowWaterEngine::timestep()
 	context->PSSetShader(st_psCyclicReduceDy_PixelShader.get(), 0, 0);
 	context->PSSetShaderResources(7, 1, &ABCy_tex);
 	context->PSSetShaderResources(1, 1, &new_state_or_h_tex);
-	
+
 	context->Draw(6, 0);
 
 	// Run cyclic reduce on rest of D1y (i) and get D1y(i+1)
 
 	for(int i=2;i<countOfMatricesYdirection;++i){
-		
+
 		//getting some pointers to resources and targets!
 		ID3D11ShaderResourceView * ABCy_tex = st_psTriDigTextureView_ABCy[i-1].get();
 		ID3D11ShaderResourceView * D1y_tex = st_psTriDigTextureView_D1y[i-1].get();
@@ -1931,10 +1916,10 @@ void ShallowWaterEngine::timestep()
 		context->PSSetShader(st_psCyclicReduceDy_PixelShader.get(), 0, 0);
 		context->PSSetShaderResources(7, 1, &ABCy_tex);
 		context->PSSetShaderResources(1, 1, &D1y_tex);
-		
+
 		context->Draw(6, 0);
     }
-		
+
 	//Backward Substitution
 	//solving for x, the first step. x direction
 	//getting some pointers to resources and targets!
@@ -1965,7 +1950,7 @@ void ShallowWaterEngine::timestep()
 			D1x_tex = m_psSimTextureView[1 - sim_idx].get();
 		}
 
-		Xx_tex = st_psTriDigTextureView_D1xCopy[i+1].get(); // this is i+1, because we pass the Xx from the previous step as the resource. 
+		Xx_tex = st_psTriDigTextureView_D1xCopy[i+1].get(); // this is i+1, because we pass the Xx from the previous step as the resource.
 		Xx_target = st_psTriDigRenderTargetView_D1xCopy[i].get();
 
 		vert_buf = st_psCyclicReductionX_VertexBuffer[i].get();
@@ -2009,7 +1994,7 @@ void ShallowWaterEngine::timestep()
 			D1y_tex = m_psSimTextureView[1 - sim_idx].get();
 		}
 
-		Xy_tex = st_psTriDigTextureView_D1yCopy[i+1].get(); // this is i+1, because we pass the Xy from the previous step as the resource. 
+		Xy_tex = st_psTriDigTextureView_D1yCopy[i+1].get(); // this is i+1, because we pass the Xy from the previous step as the resource.
 		Xy_target = st_psTriDigRenderTargetView_D1yCopy[i].get();
 
 		vert_buf = st_psCyclicReductionY_VertexBuffer[i].get();
@@ -2025,11 +2010,11 @@ void ShallowWaterEngine::timestep()
 
 //////////////////////////////
 	// Copy values found for X (hu,hv) from Xx and Xy back to new_state_or_h_tex.
-	Xx_tex = st_psTriDigTextureView_D1xCopy[0].get(); 
-	Xy_tex = st_psTriDigTextureView_D1yCopy[0].get(); 
+	Xx_tex = st_psTriDigTextureView_D1xCopy[0].get();
+	Xy_tex = st_psTriDigTextureView_D1yCopy[0].get();
 	vert_buf =st_psCyclicReductionX_VertexBuffer[0].get(); // [0] vertexbuffer is the same for x and y directions. so we can use either one.
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-	
+
 	context->CopyResource(st_psRHSTexture.get(),
 						  m_psSimTexture[1 - sim_idx].get());  // new_state_or_h. We can not set the target and the resource to new_state_or_h at the same time. Here I make a copy.
 	context->OMSetRenderTargets(2, &p3_tgt[0], 0);  //this is the p3_tgt, defined before. p3_tgt[] = { new_state_or_h_target, 0 }
@@ -2051,7 +2036,7 @@ void ShallowWaterEngine::timestep()
 	cb.boundary_ny = ny + 4;
 	cb.dx = GetSetting("valley_width") / (nx-1);
 	cb.dy = GetSetting("valley_length") / (ny-1);
-	
+
 	cb.northBoundaryWidth = initSetting.northBoundary.width;
 	cb.eastBoundaryWidth  = initSetting.eastBoundary.width;
 	cb.westBoundaryWidth  = initSetting.westBoundary.width;
@@ -2061,69 +2046,61 @@ void ShallowWaterEngine::timestep()
 	cb.eastSeaLevel  = initSetting.eastBoundary.waterLevel;
 	cb.westSeaLevel  = initSetting.westBoundary.waterLevel;
 	cb.southSeaLevel = initSetting.southBoundary.waterLevel;
-	
+
 	if (initSetting.eastBoundary.type == "UniformTimeSeries") {
-		float temp_eta = 0, temp_hu = 0, temp_hv = 0, temp_hc = 0; // SOON
-		eastUniformTimeSeries(temp_eta, temp_hu, temp_hv, temp_hc, total_time); // SOON
+		float temp_eta = 0, temp_hu = 0, temp_hv = 0;
+		eastUniformTimeSeries(temp_eta, temp_hu, temp_hv, total_time);
 
 		cb.eastAmplitude_or_eta = temp_eta;
 		cb.eastPeriod_or_hu = temp_hu;
 		cb.eastTheta_or_hv = temp_hv;
-		cb.eastPhase_or_hc = temp_hc; // SOON
 	}
 	else {
 		cb.eastAmplitude_or_eta = initSetting.eastBoundary.sineWaveSetting.amplitude;
 		cb.eastPeriod_or_hu = initSetting.eastBoundary.sineWaveSetting.period;
 		cb.eastTheta_or_hv = initSetting.eastBoundary.sineWaveSetting.theta;
-		cb.eastPhase_or_hc = initSetting.eastBoundary.sineWaveSetting.phase; // SOON
 	}
 
 	if (initSetting.westBoundary.type == "UniformTimeSeries") {
-		float temp_eta = 0, temp_hu = 0, temp_hv = 0, temp_hc = 0; // SOON
-		westUniformTimeSeries(temp_eta, temp_hu, temp_hv, temp_hc, total_time); // SOON
+		float temp_eta = 0, temp_hu = 0, temp_hv = 0;
+		westUniformTimeSeries(temp_eta, temp_hu, temp_hv, total_time);
 
 		cb.westAmplitude_or_eta = temp_eta;
 		cb.westPeriod_or_hu = temp_hu;
 		cb.westTheta_or_hv = temp_hv;
-		cb.westPhase_or_hc = temp_hc; // SOON
 	}
 	else {
 		cb.westAmplitude_or_eta = initSetting.westBoundary.sineWaveSetting.amplitude;
 		cb.westPeriod_or_hu = initSetting.westBoundary.sineWaveSetting.period;
 		cb.westTheta_or_hv = initSetting.westBoundary.sineWaveSetting.theta;
-		cb.westPhase_or_hc = initSetting.westBoundary.sineWaveSetting.phase; // SOON
 	}
 
 	if (initSetting.northBoundary.type == "UniformTimeSeries") {
-		float temp_eta = 0, temp_hu = 0, temp_hv = 0, temp_hc = 0; // SOON
-		northUniformTimeSeries(temp_eta, temp_hu, temp_hv, temp_hc, total_time); // SOON
+		float temp_eta = 0, temp_hu = 0, temp_hv = 0;
+		northUniformTimeSeries(temp_eta, temp_hu, temp_hv, total_time);
 
 		cb.northAmplitude_or_eta = temp_eta;
 		cb.northPeriod_or_hu = temp_hu;
 		cb.northTheta_or_hv = temp_hv;
-		cb.northPhase_or_hc = temp_hc; // SOON
 	}
 	else {
 		cb.northAmplitude_or_eta = initSetting.northBoundary.sineWaveSetting.amplitude;
 		cb.northPeriod_or_hu = initSetting.northBoundary.sineWaveSetting.period;
 		cb.northTheta_or_hv = initSetting.northBoundary.sineWaveSetting.theta;
-		cb.northPhase_or_hc = initSetting.northBoundary.sineWaveSetting.phase; // SOON
 	}
 
 	if (initSetting.southBoundary.type == "UniformTimeSeries") {
-		float temp_eta = 0, temp_hu = 0, temp_hv = 0, temp_hc = 0; // SOON
-		southUniformTimeSeries(temp_eta, temp_hu, temp_hv, temp_hc, total_time); // SOON
+		float temp_eta = 0, temp_hu = 0, temp_hv = 0;
+		southUniformTimeSeries(temp_eta, temp_hu, temp_hv, total_time);
 
 		cb.southAmplitude_or_eta = temp_eta;
 		cb.southPeriod_or_hu = temp_hu;
 		cb.southTheta_or_hv = temp_hv;
-		cb.southPhase_or_hc = temp_hc;
 	}
 	else {
 		cb.southAmplitude_or_eta = initSetting.southBoundary.sineWaveSetting.amplitude;
 		cb.southPeriod_or_hu = initSetting.southBoundary.sineWaveSetting.period;
 		cb.southTheta_or_hv = initSetting.southBoundary.sineWaveSetting.theta;
-		cb.southPhase_or_hc = initSetting.southBoundary.sineWaveSetting.phase; // SOON
 	}
 
     cb.reflect_x = 2*nx+2;
@@ -2163,9 +2140,9 @@ void ShallowWaterEngine::timestep()
 	for (int i = 0; i < 3; ++i){
 		context->PSSetShaderResources(1+i, 1, &pNULL);
 	}
-	
+
 	//east
-    // use XFLUX as scratch space, then we'll copy back to the main output 
+    // use XFLUX as scratch space, then we'll copy back to the main output
     context->OMSetRenderTargets(1, &xflux_target, 0);
 
     // now rebind the input as the output from the previous step (ie the new state).
@@ -2187,7 +2164,7 @@ void ShallowWaterEngine::timestep()
 	}
 
 	//north
-	// use XFLUX as scratch space, then we'll copy back to the main output 
+	// use XFLUX as scratch space, then we'll copy back to the main output
 	context->OMSetRenderTargets(1, &xflux_target, 0);
 
 	// now rebind the input as the output from the previous step (ie the new state).
@@ -2209,7 +2186,7 @@ void ShallowWaterEngine::timestep()
 	}
 
 	//west
-	// use XFLUX as scratch space, then we'll copy back to the main output 
+	// use XFLUX as scratch space, then we'll copy back to the main output
 	context->OMSetRenderTargets(1, &xflux_target, 0);
 
 	// now rebind the input as the output from the previous step (ie the new state).
@@ -2218,8 +2195,8 @@ void ShallowWaterEngine::timestep()
 
 	if (initSetting.westBoundary.type == "IrregularWaves"){
  		westIrregularBoundary();
- 	} else { 
-		context->PSSetShader(m_psBoundaryPixelShader[WEST].get(), 0, 0); 
+ 	} else {
+		context->PSSetShader(m_psBoundaryPixelShader[WEST].get(), 0, 0);
 		vert_buf = m_psBoundaryVertexBuffer[WEST].get();
 		context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 		context->Draw(6, 0);
@@ -2230,8 +2207,8 @@ void ShallowWaterEngine::timestep()
 		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, 0, 0, 0, m_psSimTexture[4].get(), 0, &src_box);
  	}
 
-	//south 
-	// use XFLUX as scratch space, then we'll copy back to the main output 
+	//south
+	// use XFLUX as scratch space, then we'll copy back to the main output
 	context->OMSetRenderTargets(1, &xflux_target, 0);
 
 	// now rebind the input as the output from the previous step (ie the new state).
@@ -2257,10 +2234,10 @@ void ShallowWaterEngine::timestep()
 									   m_psSimTexture[4].get(),  // xflux tex
 									   0, // subresource
 									   &src_box);
-	}	
+	}
 
     // Now do "pass 1" again, this means the H, U, V textures will be ready for the
-    // next timestep. 
+    // next timestep.
     // Also, the Normal texture will be created at this point.
 
     // first need to unbind 'old_state' from the pixel shader (as it is the target for our 'H' texture)
@@ -2279,7 +2256,7 @@ void ShallowWaterEngine::timestep()
     context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
     context->PSSetShaderResources(1, 1, &bottom_tex);
 	context->PSSetShaderResources(3, 1, &auxiliary1_tex);
-	context->PSSetShaderResources(8, 1, &F_G_star_old_gradients_tex); // SOON 
+	context->PSSetShaderResources(8, 1, &F_G_star_old_gradients_tex); // SOON
 
     context->Draw(6, 0);
 #if 1
@@ -2290,7 +2267,7 @@ void ShallowWaterEngine::timestep()
 		//char temp[100];
 		//sprintf(temp, "/state%d.txt",myTimestep_count);
 		std::string fileName = initSetting.logPath + "/bathymetry.txt";
-		
+
 		std::ofstream myfile;
 		if (!myfile.is_open()){
 			myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -2346,12 +2323,12 @@ void ShallowWaterEngine::timestep()
 		F_G_star_old_old_index     = F_G_star_old_index - (F_G_star_old_old_index + F_G_star_scratch_index);
 		F_G_star_scratch_index = F_G_star_old_index - (F_G_star_old_old_index + F_G_star_scratch_index);
 		F_G_star_old_index         = F_G_star_old_index - (F_G_star_old_old_index + F_G_star_scratch_index);
-		
+
 		// Shift timestep queue.
 		old_old_timestep = old_timestep;
 		old_timestep = current_timestep;
 
-		// Keep track of virtual time.	
+		// Keep track of virtual time.
 		total_time += current_timestep;
 	}
 	// Swap buffers.
@@ -2371,7 +2348,7 @@ void ShallowWaterEngine::afterTimestep()
 		dumpInundationToFile(context, m_psFullSizeStagingTexture.get(), m_psAuxiliary1Texture.get());
 		initSetting.saveInundation = false;
 	}
-	
+
 }
 void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 {
@@ -2379,7 +2356,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 	static float old_real_time = 1;
 	const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
-    realworld_timestep = realworld_dt;  
+    realworld_timestep = realworld_dt;
 
 
 	static float shift_terrain = GetSetting("Tide/Surge/SLR");
@@ -2433,14 +2410,14 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 
     vert_buf = m_psGetStatsVertexBuffer.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-    
+
     context->OMSetRenderTargets(3, render_targets, 0);
 
     context->PSSetShader(m_psGetStatsPixelShader.get(), 0, 0);
     context->PSSetShaderResources(0, 1, &old_state_tex);
     context->PSSetShaderResources(1, 1, &bottom_tex);
 	context->PSSetShaderResources(18, 1, &metric_tex);
-    
+
     context->Draw(6, 0);
 
     // immediately read back the results.
@@ -2457,7 +2434,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
     // copy first target into left part of the staging texture,
     // second target into right part.
     // third target goes into a separate staging texture.
-    
+
     context->CopySubresourceRegion(m_psGetStatsStagingTexture4.get(),
                                    0,
                                    0,
@@ -2500,7 +2477,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
             for (int i = 0; i < nx/4; ++i) {
                 const float *col_ptr_1 = reinterpret_cast<const float*>(row_ptr) + i * 4;
                 const float *col_ptr_2 = reinterpret_cast<const float*>(row_ptr) + (i+nx/4) * 4;
-                
+
                 mass += col_ptr_1[0];   // sum(h)
                 pe += col_ptr_1[1];     // sum(B*h + 0.5 * h^2)
                 x_mtm += col_ptr_1[2];  // sum(hu)
@@ -2508,9 +2485,9 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
                 ke += col_ptr_2[0];     // sum(h*(u2+v2))
                 max_speed = std::max(max_speed, col_ptr_2[1]);   // max(u2+v2)
                 max_depth = std::max(max_depth, col_ptr_2[2]);   // max(h)
-				
+
 				cfl = std::max(cfl, col_ptr_2[3]);  // max((|u|+c)/dx , (|v|+c)/dy)
-	
+
             }
         }
     }
@@ -2526,11 +2503,11 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
             }
         }
     }
-    
+
     const float DENSITY = 1000;   // kg m^-3
-    const float AREA = GetSetting("valley_width") / float(nx-1) 
+    const float AREA = GetSetting("valley_width") / float(nx-1)
         * GetSetting("valley_length") / float(ny-1);   // m^2 (area of one cell)
-	
+
     const float g = GetSetting("gravity");
     mass *= DENSITY * AREA;
     x_mtm *= DENSITY * AREA;
@@ -2572,8 +2549,8 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 	else {
 		current_timestep = GetSetting("uniform time step");
 	}
-	
-    // update the displays. 
+
+    // update the displays.
 	SetSetting("mass", mass);
     SetSetting("x_momentum", x_mtm);
     SetSetting("y_momentum", y_mtm);
@@ -2585,7 +2562,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
     SetSetting("max_froude_number", max_froude);
 	SetSetting("cfl_number", cfl * current_timestep);
     SetSetting("timestep", current_timestep);
-    
+
 	if (elapsed_time > old_real_time && total_time >= old_virtual_time)
         SetSetting("time_ratio", (total_time - old_virtual_time) / (elapsed_time - old_real_time));
     else if (elapsed_time < old_real_time || total_time < old_virtual_time)
@@ -2594,7 +2571,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 	SetSetting("elapsed time", elapsed_time);
 	old_virtual_time = total_time;
 	old_real_time = elapsed_time;
-    
+
     fillConstantBuffers();  // communicate new dt to the simulation.
 
 	if(initSetting.is_there_new_solitary_wave){
@@ -2663,7 +2640,7 @@ void ShallowWaterEngine::setMinMaxSetting() {
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
 	context->CopyResource(m_psSimTexture[4].get(),
-						  st_psTriDigTexture_D1x[0].get()); 
+						  st_psTriDigTexture_D1x[0].get());
 	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
@@ -2692,7 +2669,7 @@ void ShallowWaterEngine::setMinMaxSetting() {
 		context->OMSetRenderTargets(1, &xflux_target, 0);
 		vert_buf = st_psCyclicReductionX_VertexBuffer[0].get();
 		context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-		
+
 		context->PSSetShader(m_psBoundaryPixelShader[3].get(), 0, 0);
 		context->Draw(6, 0);
 
@@ -2710,7 +2687,7 @@ void ShallowWaterEngine::setMinMaxSetting() {
 
 			vert_buf = st_psCyclicReductionX_VertexBuffer[i].get();
 			context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-			
+
 			context->Draw(6, 0);
 		}
 
@@ -2722,20 +2699,20 @@ void ShallowWaterEngine::setMinMaxSetting() {
 		src_box.right = 2 + 1;
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
-	
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box); 
+
+		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box);
 	}
-} 
+}
 
 float lerp_coef(float x0, float x, float x1)
 {
 	return (x - x0)/(x1 - x0);
 }
 
-void timeSeriesHelper(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time, std::vector<std::vector<float>> & data_v, int & iter) { // SOON
+void timeSeriesHelper(float & temp_eta, float & temp_hu, float & temp_hv, float total_time, std::vector<std::vector<float>> & data_v, int & iter) {
 
-	const int TIME = 0, ETA = 1, HU = 2, HV = 3, HC = 4; // SOON
-	temp_eta = 0; temp_hu = 0; temp_hv = 0; temp_hc = 0; // SOON
+	const int TIME = 0, ETA = 1, HU = 2, HV = 3,
+	temp_eta = 0; temp_hu = 0; temp_hv = 0;
 
 	int num_of_time_steps = data_v.size();
 
@@ -2749,39 +2726,38 @@ void timeSeriesHelper(float & temp_eta, float & temp_hu, float & temp_hv, float 
 	temp_eta = data_v[iter - 1][ETA] + (data_v[iter][ETA] - data_v[iter - 1][ETA]) * m;
 	temp_hu = data_v[iter - 1][HU] + (data_v[iter][HU] - data_v[iter - 1][HU]) * m;
 	temp_hv = data_v[iter - 1][HV] + (data_v[iter][HV] - data_v[iter - 1][HV]) * m;
-	temp_hc = data_v[iter - 1][HC] + (data_v[iter][HC] - data_v[iter - 1][HC]) * m; // SOON
 }
 
-void ShallowWaterEngine::westUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time) { // SOON
+void ShallowWaterEngine::westUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time) {
 
 	std::vector<std::vector<float>> & data_v = initSetting.westBoundary.uniformTimeSeries.data;
 	int & iter = initSetting.westBoundary.uniformTimeSeries.iter;
 
-	timeSeriesHelper(temp_eta, temp_hu, temp_hv, temp_hc, total_time, data_v, iter); // SOON
+	timeSeriesHelper(temp_eta, temp_hu, temp_hv, total_time, data_v, iter);
 }
 
-void ShallowWaterEngine::eastUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time) { // SOON
+void ShallowWaterEngine::eastUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time) {
 
 	std::vector<std::vector<float>> & data_v = initSetting.eastBoundary.uniformTimeSeries.data;
 	int & iter = initSetting.eastBoundary.uniformTimeSeries.iter;
 
-	timeSeriesHelper(temp_eta, temp_hu, temp_hv, temp_hc, total_time, data_v, iter); // SOON
+	timeSeriesHelper(temp_eta, temp_hu, temp_hv, total_time, data_v, iter);
 }
 
-void ShallowWaterEngine::southUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time) { // SOON
+void ShallowWaterEngine::southUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time) {
 
 	std::vector<std::vector<float>> & data_v = initSetting.southBoundary.uniformTimeSeries.data;
 	int & iter = initSetting.southBoundary.uniformTimeSeries.iter;
 
-	timeSeriesHelper(temp_eta, temp_hu, temp_hv, temp_hc, total_time, data_v, iter); // SOON
+	timeSeriesHelper(temp_eta, temp_hu, temp_hv, total_time, data_v, iter);
 }
 
-void ShallowWaterEngine::northUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time) { // SOON
+void ShallowWaterEngine::northUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time) {
 
 	std::vector<std::vector<float>> & data_v = initSetting.northBoundary.uniformTimeSeries.data;
 	int & iter = initSetting.northBoundary.uniformTimeSeries.iter;
 
-	timeSeriesHelper(temp_eta, temp_hu, temp_hv, temp_hc, total_time, data_v, iter); // SOON
+	timeSeriesHelper(temp_eta, temp_hu, temp_hv, total_time, data_v, iter);
 }
 
  // BoundaryConstBuffer must be bound to b0 before using this function.
@@ -2792,7 +2768,7 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
 	context->CopyResource(m_psSimTexture[4].get(),
-						  st_psTriDigTexture_D1x[0].get()); 
+						  st_psTriDigTexture_D1x[0].get());
 	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
@@ -2809,7 +2785,7 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 	for(int col = nx + 4 - initSetting.eastBoundary.width; col < nx + 4; ++col){
 
 		IrregularWavesColumnRowConstBuffer irr_ColRow_cBuffer;
-		irr_ColRow_cBuffer.columnNumber = col; 
+		irr_ColRow_cBuffer.columnNumber = col;
 		irr_ColRow_cBuffer.rowNumber = 0;
 
 		context->UpdateSubresource(m_psIrregularWavesColumnRowConstBuffer.get(), 0, 0, &irr_ColRow_cBuffer, 0, 0);
@@ -2820,7 +2796,7 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 		context->OMSetRenderTargets(1, &xflux_target, 0);
 		vert_buf = st_psCyclicReductionX_VertexBuffer[0].get();
 		context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-		
+
 		context->PSSetShader(m_psBoundaryPixelShader[1].get(), 0, 0); // 1 is east
 		context->Draw(6, 0);
 
@@ -2838,7 +2814,7 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 
 			vert_buf = st_psCyclicReductionX_VertexBuffer[i].get();
 			context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-			
+
 			context->Draw(6, 0);
 		}
 
@@ -2850,10 +2826,10 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 		src_box.right = 2 + 1;
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
-	
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box); 
+
+		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box);
 	}
-} 
+}
 
 // BoundaryConstBuffer must be bound to b0 before using this function.
 void ShallowWaterEngine::southIrregularBoundary(){
@@ -2863,7 +2839,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
 	context->CopyResource(m_psSimTexture[4].get(),
-						  st_psTriDigTexture_D1y[0].get()); 
+						  st_psTriDigTexture_D1y[0].get());
 	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
@@ -2891,7 +2867,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 		context->OMSetRenderTargets(1, &xflux_target, 0);
 		vert_buf = st_psCyclicReductionY_VertexBuffer[0].get();
 		context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-		
+
 		context->PSSetShader(m_psBoundaryPixelShader[2].get(), 0, 0);
 		context->Draw(6, 0);
 
@@ -2905,11 +2881,11 @@ void ShallowWaterEngine::southIrregularBoundary(){
 			context->OMSetRenderTargets(2, &_tgt[0], 0);
 
 			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[4].get() : st_psTriDigTextureView_D1y[i-1].get());
-			context->PSSetShaderResources(0, 1, &last_tex); // not to conflict with bottom texture	
+			context->PSSetShaderResources(0, 1, &last_tex); // not to conflict with bottom texture
 
 			vert_buf = st_psCyclicReductionY_VertexBuffer[i].get();
 			context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-			
+
 			context->Draw(6, 0);
 		}
 
@@ -2921,10 +2897,10 @@ void ShallowWaterEngine::southIrregularBoundary(){
 		src_box.bottom = 2 + 1;
 		src_box.left = 0;
 		src_box.right = nx + 4;
-	
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box); 
+
+		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box);
 	}
-} 
+}
 
 
 
@@ -2936,7 +2912,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
 	context->CopyResource(m_psSimTexture[4].get(),
-						  st_psTriDigTexture_D1y[0].get()); 
+						  st_psTriDigTexture_D1y[0].get());
 	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
@@ -2964,7 +2940,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 		context->OMSetRenderTargets(1, &xflux_target, 0);
 		vert_buf = st_psCyclicReductionY_VertexBuffer[0].get();
 		context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-		
+
 		context->PSSetShader(m_psBoundaryPixelShader[0].get(), 0, 0);
 		context->Draw(6, 0);
 
@@ -2982,7 +2958,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 
 			vert_buf = st_psCyclicReductionY_VertexBuffer[i].get();
 			context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-			
+
 			context->Draw(6, 0);
 		}
 
@@ -2994,10 +2970,10 @@ void ShallowWaterEngine::southIrregularBoundary(){
 		src_box.bottom = 2 + 1;
 		src_box.left = 0;
 		src_box.right = nx + 4;
-	
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box); 
+
+		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box);
 	}
-} 
+}
 
 
 void ShallowWaterEngine::addSolitaryWave(){
@@ -3006,7 +2982,7 @@ void ShallowWaterEngine::addSolitaryWave(){
     const float L = GetSetting("valley_length");
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
-	
+
 	SolitaryWaveConstBuffer sw_cBuffer;
 	sw_cBuffer.dx = W / (nx-1);
 	sw_cBuffer.dy = L / (ny-1);
@@ -3027,14 +3003,14 @@ void ShallowWaterEngine::addSolitaryWave(){
     ID3D11RenderTargetView * old_state_or_h_target = m_psSimRenderTargetView[sim_idx].get();
 
 	context->CopyResource(m_psSimTexture[4].get(), m_psSimTexture[sim_idx].get());
-    
+
     context->ClearState();
 
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->IASetInputLayout(m_psSimInputLayout.get());
 
     context->VSSetShader(m_psSimVertexShader.get(), 0, 0);
-    
+
     D3D11_VIEWPORT vp;
     memset(&vp, 0, sizeof(vp));
     vp.Width = float(nx + 4);
@@ -3044,7 +3020,7 @@ void ShallowWaterEngine::addSolitaryWave(){
     vp.TopLeftX = 0;
     vp.TopLeftY = 0;
     context->RSSetViewports(1, &vp);
-	
+
 
 	ID3D11Buffer *sw_cst_buf = m_psSolitaryWaveConstantBuffer.get();
 	ID3D11Buffer * cst_buf = m_psSimConstantBuffer.get();
@@ -3056,15 +3032,15 @@ void ShallowWaterEngine::addSolitaryWave(){
     const UINT offset = 0;
     vert_buf = m_psSimVertexBuffer11.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-    
+
     ID3D11RenderTargetView * rtv = old_state_or_h_target;
     context->OMSetRenderTargets(1, &rtv, 0);
-    
+
     context->PSSetShader(m_psAddSolitaryWaveShader.get(), 0, 0);
     context->PSSetShaderResources(0, 1, &xflux_tex);
     context->PSSetShaderResources(1, 1, &bottom_tex);
-    
-    context->Draw(6, 0);    
+
+    context->Draw(6, 0);
 }
 
 void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
@@ -3081,7 +3057,7 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
 	ID3D11ShaderResourceView * grid_tex = m_psGridTextureView.get();
 	ID3D11ShaderResourceView * colormap_tex = m_psColormapTextureView.get();
     ID3D11SamplerState * linear_sampler = m_psLinearSamplerState.get();
-    
+
     // input assembler
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->IASetInputLayout(m_psInputLayout.get());
@@ -3099,7 +3075,7 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     context->VSSetShaderResources(1, 1, &water_tex);
     context->VSSetShaderResources(2, 1, &normal_tex);
 	context->VSSetShaderResources(4, 1, &auxiliary1_tex);
-    
+
     ID3D11Buffer * cst_buf = m_psConstantBuffer.get();
     context->VSSetConstantBuffers(0, 1, &cst_buf);
 
@@ -3120,10 +3096,10 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     context->PSSetShaderResources(1, 1, &skybox_tex);
 	context->PSSetShaderResources(2, 1, &colormap_tex);
 	context->PSSetShaderResources(3, 1, &grid_tex);
-	
+
     context->PSSetConstantBuffers(0, 1, &cst_buf);
     context->PSSetSamplers(0, 1, &linear_sampler);
-    
+
     // setup depth buffer if we need to
     int rw, rh;
     int dw = -999, dh = 0;
@@ -3202,7 +3178,7 @@ void ShallowWaterEngine::createShadersAndInputLayout()
         CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex);
         CreatePixelShader(device, compute_hlsl.c_str(), "PeakUpdate", peakPixel);
     }
-	
+
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
 	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader);
 	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicReduceDx", st_psCyclicReduceDx_PixelShader);
@@ -3217,11 +3193,11 @@ void ShallowWaterEngine::createShadersAndInputLayout()
 		st_psCyclicSubstituteXy_PixelShader.reset(nullptr); // jewon
 	}
 	CreatePixelShader(device, compute_hlsl.c_str(), "AddSolitaryWave", m_psAddSolitaryWaveShader);
-	
+
     CreatePixelShader(device, compute_hlsl.c_str(), "GetStats", m_psGetStatsPixelShader);
-	
+
 	createBoundaryShadersInit();
-    
+
     D3D11_INPUT_ELEMENT_DESC sim_layout[] = {
         { "TEX_IDX", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }
     };
@@ -3271,9 +3247,9 @@ void ShallowWaterEngine::createBoundaryShaders(){
 	if(initSetting.northBoundary.hasChanged){
 		std::string northBoundary = "NorthBoundary" + initSetting.northBoundary.type;
 		CreatePixelShader(device, compute_hlsl.c_str(), northBoundary.c_str(), m_psBoundaryPixelShader[0]);
-		
+
 		if (initSetting.northBoundary.type == "IrregularWaves"){
-			fillIrregularWavesDataConstantBuffer ("NORTH");  
+			fillIrregularWavesDataConstantBuffer ("NORTH");
 		}
 		//fillUniformTimeSeriesMainMemoryBuffer ();
 
@@ -3284,7 +3260,7 @@ void ShallowWaterEngine::createBoundaryShaders(){
 		CreatePixelShader(device, compute_hlsl.c_str(), eastBoundary.c_str(), m_psBoundaryPixelShader[1]);
 
 		if (initSetting.eastBoundary.type == "IrregularWaves"){
-			fillIrregularWavesDataConstantBuffer ("EAST");  
+			fillIrregularWavesDataConstantBuffer ("EAST");
 		}
 		//fillUniformTimeSeriesMainMemoryBuffer ();
 
@@ -3295,7 +3271,7 @@ void ShallowWaterEngine::createBoundaryShaders(){
 		CreatePixelShader(device, compute_hlsl.c_str(), southBoundary.c_str(), m_psBoundaryPixelShader[2]);
 
 		if (initSetting.southBoundary.type == "IrregularWaves"){
-			fillIrregularWavesDataConstantBuffer ("SOUTH");  
+			fillIrregularWavesDataConstantBuffer ("SOUTH");
 		}
 		//fillUniformTimeSeriesMainMemoryBuffer ();
 
@@ -3304,12 +3280,12 @@ void ShallowWaterEngine::createBoundaryShaders(){
 	if(initSetting.westBoundary.hasChanged){
 		std::string westBoundary = "WestBoundary" + initSetting.westBoundary.type;
 		CreatePixelShader(device, compute_hlsl.c_str(), westBoundary.c_str(), m_psBoundaryPixelShader[3]);
-		
+
 		if (initSetting.westBoundary.type == "IrregularWaves"){
-			fillIrregularWavesDataConstantBuffer ("WEST");  
+			fillIrregularWavesDataConstantBuffer ("WEST");
 		}
-		//fillUniformTimeSeriesMainMemoryBuffer ();		
-		
+		//fillUniformTimeSeriesMainMemoryBuffer ();
+
 		initSetting.westBoundary.hasChanged = false;
 	}
 }
@@ -3325,7 +3301,7 @@ void ShallowWaterEngine::createMeshBuffers()
     // (these are texture indices -- add two to avoid the ghost zones)
 
     boost::scoped_array<MeshVertex> vertices(new MeshVertex[width*height]);
-    
+
     for (int j = 0; j < height; ++j) {
         for (int i = 0; i < width; ++i) {
             MeshVertex &v = vertices[j * width + i];
@@ -3354,7 +3330,7 @@ void ShallowWaterEngine::createMeshBuffers()
             *p++ = br;
         }
     }
-            
+
     // create the vertex buffer
     D3D11_BUFFER_DESC bd;
     memset(&bd, 0, sizeof(bd));
@@ -3390,7 +3366,7 @@ void ShallowWaterEngine::createSimBuffers()
 {
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
-    
+
     CreateSimBuffer(device, m_psSimVertexBuffer11, 1, 1, nx + 3, ny + 3);   // single ghost layer around each side
     CreateSimBuffer(device, m_psSimVertexBuffer10, 1, 1, nx + 2, ny + 2);   // west/south ghost layer only
     CreateSimBuffer(device, m_psSimVertexBuffer00, 2, 2, nx + 2, ny + 2);   // interior zones only
@@ -3452,7 +3428,7 @@ void ShallowWaterEngine::createTerrainTexture()
                   GetIntSetting("mesh_size_y") + 4,
                   0,  // initial data
                   DXGI_FORMAT_R32G32B32_FLOAT,
-                  false, 
+                  false,
                   m_psBottomTexture,
                   &m_psBottomTextureView,
                   0);
@@ -3514,9 +3490,9 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 		matCoeffs[i].reset(new float[(arrayLength+4) * (ny_plus_4) * 4]); //ST_: ny could be used instead of ny_plus_4
 		arrayLength /= 2;
 	}
-	
+
 /////////////
-	
+
 	//ST_: Making the first (num 0) MatCoeff of ABCx.
 	int counter = 0;
 	for (int i = 0; i < ny_plus_4; ++i) {
@@ -3588,13 +3564,13 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 
 	arrayLength = nx;
 
-	//ST_: Buliding the rest of the matrices using CR. 
+	//ST_: Buliding the rest of the matrices using CR.
 	for (int k=1; k<countOfMatricesXdirection;++k){
 		int counter=0;
 		int previousCounter=8;
 		int endX=arrayLength+4-2;
 		for (int i = 0; i < ny_plus_4; ++i) {
-			
+
 			for (int j = 0; j <= 1; ++j) { // set the Left Margin to (A,B,C)=(0,1,0)
 				matCoeffs[k][counter]=0; // .r=A
 				counter++;
@@ -3608,12 +3584,12 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 
 			int startX=4; // skip the margin values.
 			previousCounter=((startX-1)*4)+((i)*(arrayLength+4))*4;
-			
+
 			for (int j = startX; j <= endX ; j=j+2) {
 
 				float k1= matCoeffs[k-1][previousCounter]/matCoeffs[k-1][previousCounter-4+1]; // A_i/B_(i-1)
 				float k2= matCoeffs[k-1][previousCounter+1+1]/matCoeffs[k-1][previousCounter+4+1]; // C_i/B_(i+1)
-	
+
 				matCoeffs[k][counter]=-matCoeffs[k-1][previousCounter-4]*k1;  // .r=A   % aOut=-aInLeft*k1
 				counter++;
 
@@ -3640,7 +3616,7 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 		}
 		arrayLength/=2;
 	}
-	
+
 	D3D11_SUBRESOURCE_DATA matCoeffSubData;
     memset(&matCoeffSubData, 0, sizeof(matCoeffSubData));
 	arrayLength=nx;
@@ -3688,14 +3664,14 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 			}
 			else{
 				const int jj = std::max(2, std::min(nx+1, j));
-				
+
 				float d_here = std::max(0.0f, sea_level - g_bottom[(nx+4) * ii + jj].BA);
 				float d_up_up = std::max(0.0f, sea_level - g_bottom[(nx+4) * (ii+2) + jj].BA);
 				float d_up = std::max(0.0f, sea_level - g_bottom[(nx+4) * (ii+1) + jj].BA);
 				float d_down = std::max(0.0f, sea_level - g_bottom[(nx+4) * (ii-1) + jj].BA);
 				float d_down_down = std::max(0.0f, sea_level - g_bottom[(nx+4) * (ii-2) + jj].BA);
 
-	
+
 
 				const float K1y = (BCOEF + 1/3.0f) * (d_here * d_here /delta_y2); //delta_y2 is delta_y*delta_y
 				const float K2y = (d_here / delta_y2) * (-d_up_up + 8*d_up - 8*d_down + d_down_down); //delta_x2 is delta_x*delta_x
@@ -3739,7 +3715,7 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 					int counterBefore=((i-1)*2+1-1)*(nx+4)*4+j*4; //aInLeft
 					int counterHere=((i-1)*2+1)*(nx+4)*4+j*4; //aIn
 					int counterAfter=((i-1)*2+1+1)*(nx+4)*4+j*4; //aInRight
-		
+
 
 					float k1= matCoeffs_y[k-1][counterHere]/matCoeffs_y[k-1][counterBefore+1]; // A_i/B_(i-1)
 					float k2= matCoeffs_y[k-1][counterHere+2]/matCoeffs_y[k-1][counterAfter+1]; // C_i/B_(i+1)
@@ -3759,7 +3735,7 @@ void ShallowWaterEngine::createTridiagonalCoefTextures()
 		}
 		arrayLength/=2;
 	}
-	
+
     memset(&matCoeffSubData, 0, sizeof(matCoeffSubData));
 	arrayLength=ny;
 	for (int k=0; k<countOfMatricesYdirection;++k){
@@ -3810,7 +3786,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	//const float dam_pos = GetSetting("dam_position");
 
 	//some random numbers to generate initial condition
-    const float xmin = -W/6; 
+    const float xmin = -W/6;
     const float xmax = W/6;
     const float ymin = L/3;
     const float ymax = 2*L/3;
@@ -3829,7 +3805,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
         init_w = initSetting.stillWaterElevation;
     }
 	*/
-            
+
     boost::scoped_array<float> ic(new float[(nx+4) * (ny+4) * 4]);
     float *p = &ic[0];
 
@@ -3847,7 +3823,6 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			float w = B;
 			float hu = 0;
 			float hv = 0;
-			float hc = 0; // SOON
 			float Bu, Br, Bd, Bl;
 			float Bmax, Bmin;
 
@@ -3856,7 +3831,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 
 			if (fileIn) //if there is a hotstart file.
 			{
-				fileIn >> xIndex >> yIndex >> w >> hu >> hv >> hc >> alphaIn; // SOON
+				fileIn >> xIndex >> yIndex >> w >> hu >> hv >> alphaIn;
 			}
 			else
 			{
@@ -3870,10 +3845,10 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 				if (initSetting.stillWaterElevation < Bmax && initSetting.stillWaterElevation > Bmin) {
 					w = initSetting.stillWaterElevation;
 				}
-				
-				hu = 0; hv = 0; hc = 0; // SOON
+
+				hu = 0; hv = 0;
 			}
-			
+
 /*			Br = g_bottom[(nx + 4) * (jj + 0) + (ii + 0)].BX;
 			Bl = g_bottom[(nx + 4) * (jj + 0) + (ii - 1)].BX;
 			Bu = g_bottom[(nx + 4) * (jj + 0) + (ii + 0)].BY;
@@ -3920,7 +3895,6 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 					w += tempState[0];
 					hu += tempState[1];
 					hv += tempState[2];
-					hc += tempState[3]; // SOON
 				}
 			}
 
@@ -3929,7 +3903,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			{
 				double lon_deg = 0.0;
 				double lat_deg = 0.0;
-				
+
 				if (TerrainGetCellLonLat(ii, jj, lon_deg, lat_deg))
 				{
 					const double R = 6378137.0;
@@ -4006,7 +3980,6 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			*p++ = w;  // w
 			*p++ = hu;  // hu
 			*p++ = hv;  // hv
-			*p++ = hc;  // unused // SOON
 		}
 	}
     // Apply the sum once before extending the physical cells into ghost layers.
@@ -4065,10 +4038,10 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 
 	if (initSetting.isBoussinesq) { // jewon removeing SRV RTV for boussinesq shaders
-//// Initializing right hand side (RHS)	
+//// Initializing right hand side (RHS)
 	boost::scoped_array<float> tempRHS;
 	tempRHS.reset(new float[(nx_plus_4) * (ny_plus_4) * 4]);
-	
+
 	int counter=0;
 	for (int j = 0; j < ny_plus_4; ++j) {
 		for (int i = 0; i < nx_plus_4; ++i) {
@@ -4094,7 +4067,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 				  st_psRHSTexture,
 				  &st_psRHSTextureView,
 				  &st_psRHSRenderTargetView);
-	
+
 	createTridiagonalCoefTextures();
 
 	} else { // jewon removeing SRV RTV for boussinesq shaders
@@ -4102,14 +4075,14 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 		st_psRHSTextureView.reset(nullptr); // jewon
 		st_psRHSRenderTargetView.reset(nullptr); // jewon
 	}
-	
+
 	const int countOfMatricesXdirection = st_getCountOfMatrices(nx);
 	int arrayLength=nx;
 
 	if (initSetting.isBoussinesq) { // jewon removeing SRV RTV for boussinesq shaders
 	// Making D1x matrices.
 	boost::scoped_array<float> D1x[ST_MAX_CR_MATRIX_NUM_X];
-	
+
 	arrayLength=nx;
 	for (int i=0; i<ST_MAX_CR_MATRIX_NUM_X;++i){  //ST_:This can be done till countOfMatricesXdirection, to be on the safe side, I intilize all the ST_MAX_CR_MATRIX_NUM_X scoped arrays.
 		D1x[i].reset(new float[(arrayLength+4) * (ny_plus_4)*4]); //ST_: ny can be used instead of ny_plus_4
@@ -4119,7 +4092,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	for (int k=0; k<countOfMatricesXdirection;++k){
 		float counter=0;
 		for (int i = 0; i < ny_plus_4; ++i) {
-			
+
 			for (int j = 0; j <=1; ++j) {
 				D1x[k][counter]=0; // .r=D1x
 				counter++;
@@ -4163,7 +4136,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	for (int k=0; k<countOfMatricesXdirection;++k){
 
 		matCoeffSubData.pSysMem = &D1x[k][0];
-		matCoeffSubData.SysMemPitch = (arrayLength+4) * 4 * sizeof(float); 
+		matCoeffSubData.SysMemPitch = (arrayLength+4) * 4 * sizeof(float);
 		CreateTexture(device,    //The D1x matrix, //Initialization to zero!
 				  arrayLength+4,
 				  ny_plus_4,
@@ -4200,9 +4173,9 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	// Making D1y matrices.
 	const int countOfMatricesYdirection = st_getCountOfMatrices(ny);
 	boost::scoped_array<float> D1y[ST_MAX_CR_MATRIX_NUM_Y];
-	
+
 	arrayLength=ny;
-	for (int i=0; i<ST_MAX_CR_MATRIX_NUM_Y;++i){ 
+	for (int i=0; i<ST_MAX_CR_MATRIX_NUM_Y;++i){
 		D1y[i].reset(new float[(arrayLength+4) * (nx_plus_4)*4]); //ST_: ny could be used instead of ny_plus_4
 		arrayLength/=2;
 	}
@@ -4242,7 +4215,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	for (int k=0; k<countOfMatricesYdirection;++k){
 
 		matCoeffSubData.pSysMem = &D1y[k][0];
-		matCoeffSubData.SysMemPitch = (nx+4) * 4 * sizeof(float); 
+		matCoeffSubData.SysMemPitch = (nx+4) * 4 * sizeof(float);
 		CreateTexture(device,    //The D1y matrix, //Initialization to zero!
 				  nx_plus_4,
 				  arrayLength+4,
@@ -4300,7 +4273,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			st_psTriDigTexture_D1y[k].reset(nullptr); // jewon
 			st_psTriDigTextureView_D1y[k].reset(nullptr); // jewon
 			st_psTriDigRenderTargetView_D1y[k].reset(nullptr); // jewon
-			
+
 			st_psTriDigTexture_D1yCopy[k].reset(nullptr); // jewon
 			st_psTriDigTextureView_D1yCopy[k].reset(nullptr); // jewon
 			st_psTriDigRenderTargetView_D1yCopy[k].reset(nullptr); // jewon
@@ -4321,7 +4294,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   m_psGetStatsTexture,
                   0,
                   &m_psGetStatsRenderTargetView);
-    
+
     sim_idx = 0;
 	myDelay = 0;
 	old_index = 8; // SOON
@@ -4339,7 +4312,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	timestep_count = 1;
 	correction_steps_count = initSetting.correctionStepsNum;
 
-    
+
     // Create a staging texture so we can read the data back again when required
     // (e.g. for debugging, or when changing terrain level)
     // TODO: we should be able to get away without using this staging texture; that would save a bit of memory
@@ -4402,19 +4375,19 @@ void ShallowWaterEngine::fillTerrainTexture()
         for (int j = 0; j < ny+4; ++j) {
             char * row_ptr = reinterpret_cast<char*>(m.msr.pData) + j * m.msr.RowPitch;
             const BottomEntry *B_row_ptr = &g_bottom[j * (nx+4)];
-            
+
             for (int i = 0; i < nx+4; ++i) {
                 float *col_ptr = reinterpret_cast<float*>(row_ptr) + i * 4;
                 const BottomEntry *B_col_ptr = B_row_ptr + i;
-                
+
                 (*col_ptr) -= (B_col_ptr->BA);
             }
         }
-        
+
         // Compute the new terrain heightfield
         UpdateTerrainHeightfield();
 		setMinMaxSetting();
-        
+
         // Write the new terrain textures
         context->UpdateSubresource(m_psTerrainTexture.get(),
                                    0,   // subresource
@@ -4435,7 +4408,7 @@ void ShallowWaterEngine::fillTerrainTexture()
 								   (nx+4) * 16,
 								   0);
 
-		// context->CopyResource(m_psAuxiliary1Texture.get(), st_psTriDigTexture_D1x[0].get()); 
+		// context->CopyResource(m_psAuxiliary1Texture.get(), st_psTriDigTexture_D1x[0].get());
 		// context->CopyResource(m_psAuxiliary2Texture.get(), st_psTriDigTexture_D1x[0].get());
 		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq off
 		context->ClearRenderTargetView(m_psAuxiliary1RenderTargetView.get(), clear0);
@@ -4445,16 +4418,16 @@ void ShallowWaterEngine::fillTerrainTexture()
         for (int j = 0; j < ny+4; ++j) {
             char * row_ptr = reinterpret_cast<char*>(m.msr.pData) + j * m.msr.RowPitch;
             const BottomEntry *B_row_ptr = &g_bottom[j * (nx+4)];
-            
+
             for (int i = 0; i < nx+4; ++i) {
                 float *col_ptr = reinterpret_cast<float*>(row_ptr) + i * 4;
                 const BottomEntry *B_col_ptr = B_row_ptr + i;
-                
+
                 (*col_ptr) += (B_col_ptr->BA);
             }
         }
     }
-    
+
     // Copy water texture back to the GPU
     context->CopyResource(m_psSimTexture[sim_idx].get(), m_psFullSizeStagingTexture.get());
 
@@ -4482,7 +4455,7 @@ void ShallowWaterEngine::fillTerrainTextureLite()
     } else {
         UpdateTerrainHeightfield(true);
     }
-        
+
     // Write the new terrain textures
     context->UpdateSubresource(m_psTerrainTexture.get(),
                                0,   // subresource
@@ -4508,8 +4481,8 @@ void ShallowWaterEngine::fillTerrainTextureLite()
 	const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq off
 	context->ClearRenderTargetView(m_psAuxiliary1RenderTargetView.get(), clear0);
 	context->ClearRenderTargetView(m_psAuxiliary2RenderTargetView.get(), clear0);
-		
-    
+
+
     // need to re-bootstrap
     bootstrap_needed = true;
 }
@@ -4574,9 +4547,9 @@ void ShallowWaterEngine::createConstantBuffers()
     if (FAILED(hr)) {
         throw Coercri::DXError("Failed to create constant buffer", hr);
     }
-    m_psSolitaryWaveConstantBuffer.reset(pBuffer);	
-	
-	fillIrregularWavesDataConstantBuffer ("ALL");  
+    m_psSolitaryWaveConstantBuffer.reset(pBuffer);
+
+	fillIrregularWavesDataConstantBuffer ("ALL");
 	fillUniformTimeSeriesMainMemoryBuffer ();
 }
 
@@ -4586,13 +4559,13 @@ void decodeLine2 (std::string* tag, std::string* value, std::string line) {
     bool tagDone = false;
 	while (i < line.length() && !tagDone)
     {
-        if (line[i] == ' ' || line[i] == '\t' ){ 
+        if (line[i] == ' ' || line[i] == '\t' ){
             //go
             i++;
         }
         else if (line[i] == '['){
             while (i<line.length() && !tagDone){
-                
+
 				*tag += line[i];
                 if (line[i] == ']') {
                     tagDone = true;
@@ -4636,7 +4609,7 @@ int getNumberOfWavesFromFileStream (std::ifstream &in){
 				tag.clear();
 				value.clear();
 				decodeLine2(&tag, &value, line);
-				
+
 				if (tag != "Invalid" && value != "Invalid" && value != "") {
 					if (tag == "[NumberOfWaves]") {
 						result = std::min(MAX_NUM_OF_IRREGULAR_WAVES,atoi(value.c_str()));
@@ -4656,7 +4629,7 @@ void skipCommentsInFileStream (std::ifstream &in){
 			if (line[0] == '=')
 			{
 				break;
-			} 
+			}
 		}
 	}
 }
@@ -4676,7 +4649,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	//float h = 10.0f;  // depth at source region in m
 	float del_f = 0.005f; // frequency increment, time series will repeat at 1/del_f seconds
 	float del_t = 5;  // direction increment
-	
+
 	float f_peak = 1/inSpectrum.peak_period;
 	float Hs = inSpectrum.significant_waveheight;
 	float g = GetSetting("gravity");
@@ -4686,7 +4659,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 
    // Shalllow water TMA spectrum
     float beta = 0.0624f/(0.23f+0.033f * gamma_s - 0.185f / (1.9f + gamma_s));
-    
+
     // Calculate Energy Spectrum to Very Large Limits
 	float f_start = std::max(del_f, f_peak - 5 * del_f);
     float f_end = f_peak + 5 * del_f;
@@ -4701,7 +4674,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	std::vector<float> E_array;
 	std::vector<std::vector<float>> D_matrix;
 	for (int i = 0; i < f_array.size(); ++i){
-		
+
 		float omega_h = 2.0f * 3.1415f * f_array[i] * sqrt(h / g);
 		float phiK = 0;
 		if (omega_h > 2.0f){
@@ -4712,7 +4685,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 			phiK = 1.0f - 0.5f * (2.0f - omega_h) * (2.0f - omega_h);
 		}
 
-		float sigma = 0;       
+		float sigma = 0;
 		if (f_array[i] <= f_peak){
             sigma = 0.07f;
 		} else {
@@ -4724,7 +4697,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 							* exp(-1.25f / pow(frat, 4))
 							* pow(gamma_s, (exp(-(frat - 1.0f) * (frat - 1.0f) / (2.0f * sigma * sigma)))));  // energy density
 	}
-	    
+
 	// Directional Spectrum to Very Large Limits
 	std::vector<float> theta_array;
 	current_value = -20 + inSpectrum.mean_theta;
@@ -4735,7 +4708,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 
 	for (int i = 0; i < f_array.size(); ++i){
 		float theta_peak = inSpectrum.mean_theta;  // (degrees) Input some function here to determine the mean wave direction as a function of frequency
-		float f_rat = f_array[i] / f_peak; 
+		float f_rat = f_array[i] / f_peak;
 		float spread = 0;
 
 		if (f_rat < 1.0f){
@@ -4743,9 +4716,9 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 		} else {
 			spread = spread_o * pow(f_rat, -2.5f);
 		}
-		
-		
-		
+
+
+
 		float beta_s = pow(2, (2 * spread - 1)) / 3.1415f * exp(2*boost::math::lgamma<float>(spread+1) - boost::math::lgamma<float>(2*spread+1));
 		std::vector<float> Temp_array;
 		for (int j = 0; j < theta_array.size(); ++j){
@@ -4753,8 +4726,8 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 			Temp_array.push_back(beta_s * pow(cos(0.5f * ( (theta_array[j] - theta_peak) * 3.1415f / 180.0f)), (2.0f * spread)));  // Directional function
 		}
 		D_matrix.push_back(Temp_array);
-	}   
-    
+	}
+
 	for (int i = 0; i < f_array.size(); ++i){
 		float sum = 0;
 		for (int j = 0; j < theta_array.size(); ++j){
@@ -4763,9 +4736,9 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 		for (int j = 0; j < theta_array.size(); ++j){
 			D_matrix[i][j] = D_matrix[i][j] / sum;
 		}
-		
+
 	}
-	    
+
 	std::vector<std::vector<float>> E_D_matrix;
 
 	for (int i = 0; i < f_array.size(); ++i){
@@ -4792,7 +4765,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	}
 
 	float Hmo_full_spectrum = sqrt(Hmo) * 4.004f;
-	
+
 	// Truncate ends of spectrum at values of 5% of the max
 	float trunc = 0.05;
 /*
@@ -4834,9 +4807,9 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	struct tm * now = localtime(&timer);
 	std::ostringstream s;
 	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
-	
 
-	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-Irr" + boundarySide,{".txt"}) + ".txt";	
+
+	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-Irr" + boundarySide,{".txt"}) + ".txt";
 	std::ofstream myfile;
 	if (!myfile.is_open()){
 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -4848,7 +4821,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	myfile << "[h_source] " << inSpectrum.depth_at_source << "\n";
 	myfile << "\n" << "\n";
 	myfile << "# This file contains the sinewaves generated for the spectrum given above." << "\n\n";
-	myfile << "[NumberOfWaves] " << count*theta_array.size() << "\n";	
+	myfile << "[NumberOfWaves] " << count*theta_array.size() << "\n";
 	myfile << "\n" << "\n";
 	myfile << "====================================" << "\n";
 
@@ -4860,21 +4833,21 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 			del_f = (f_array[1] - f_array[0]);
 		} else if (i == count - 1) {
 			del_f = (f_array[count - 1] - f_array[count - 2]);
-		} else { 
+		} else {
 			del_f = (f_array[i + 1] - f_array[i]) / 2.0f + (f_array[i] - f_array[i - 1]) / 2.0f;
 		}
 
-		for (int j = 0; j < theta_array.size(); ++j){ 
+		for (int j = 0; j < theta_array.size(); ++j){
 			float amp = sqrt(2 * E_D_num[i][j] * del_f);
 			++cur_ind;
-			
+
 			float period = 1 / f_num[i];
 			float theta = theta_array[j] * 3.1415 / 180.0f;
 
 			float rand_between_0_and_1 = (rand()%10000) / 10000.0f;
 			float phase = rand_between_0_and_1 * 2 * 3.1415;
 			myfile << amp << "\t" << period << "\t" << theta << "\t" << phase << "\n";
-		} 
+		}
 	}
 	myfile.close();
 
@@ -4886,7 +4859,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 	IrregularWavesDataConstBuffer irr_cBuffer;
 	bool doThisSide = false; // This could be chosen from an enum.
 
-	doThisSide = boundarySide == "ALL" || boundarySide == "WEST"; 
+	doThisSide = boundarySide == "ALL" || boundarySide == "WEST";
 	if (doThisSide && initSetting.westBoundary.type == "IrregularWaves"){
 		std::string irrFilePath = "";
 		if(initSetting.westBoundary.IrrWaveSpectrumSetting.useSpectrum){
@@ -4894,7 +4867,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		} else {
 			irrFilePath = initSetting.westIrrWaveFileName;
 		}
-		
+
 		std::ifstream in (irrFilePath.c_str());
 		irr_cBuffer.numberOfWavesWest = getNumberOfWavesFromFileStream (in);
 		int count = 0;
@@ -4904,7 +4877,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		}
 	}
 
-	doThisSide = boundarySide == "ALL" || boundarySide == "EAST"; 
+	doThisSide = boundarySide == "ALL" || boundarySide == "EAST";
 	if (doThisSide && initSetting.eastBoundary.type == "IrregularWaves"){
 		std::string irrFilePath = "";
 		if(initSetting.eastBoundary.IrrWaveSpectrumSetting.useSpectrum){
@@ -4912,7 +4885,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		} else {
 			irrFilePath = initSetting.eastIrrWaveFileName;
 		}
-		
+
 		std::ifstream in (irrFilePath.c_str());
 		irr_cBuffer.numberOfWavesEast = getNumberOfWavesFromFileStream (in);
 		int count = 0;
@@ -4922,7 +4895,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		}
 	}
 
-	doThisSide = boundarySide == "ALL" || boundarySide == "SOUTH"; 
+	doThisSide = boundarySide == "ALL" || boundarySide == "SOUTH";
 	if (doThisSide && initSetting.southBoundary.type == "IrregularWaves"){
 		std::string irrFilePath = "";
 		if(initSetting.southBoundary.IrrWaveSpectrumSetting.useSpectrum){
@@ -4930,7 +4903,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		} else {
 			irrFilePath = initSetting.southIrrWaveFileName;
 		}
-		
+
 		std::ifstream in (irrFilePath.c_str());
 		irr_cBuffer.numberOfWavesSouth = getNumberOfWavesFromFileStream (in);
 		int count = 0;
@@ -4940,7 +4913,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		}
 	}
 
-	doThisSide = boundarySide == "ALL" || boundarySide == "NORTH"; 
+	doThisSide = boundarySide == "ALL" || boundarySide == "NORTH";
 	if (doThisSide && initSetting.northBoundary.type == "IrregularWaves"){
 		std::string irrFilePath = "";
 		if(initSetting.northBoundary.IrrWaveSpectrumSetting.useSpectrum){
@@ -4948,7 +4921,7 @@ void ShallowWaterEngine::fillIrregularWavesDataConstantBuffer (std::string bound
 		} else {
 			irrFilePath = initSetting.northIrrWaveFileName;
 		}
-		
+
 		std::ifstream in (irrFilePath.c_str());
 		irr_cBuffer.numberOfWavesNorth = getNumberOfWavesFromFileStream (in);
 		int count = 0;
@@ -4972,7 +4945,7 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 			in >> temp_time >> temp_eta >> temp_hu >> temp_hv;
 			std::vector<float> tempValues;
 			tempValues.push_back(temp_time); tempValues.push_back(temp_eta); tempValues.push_back(temp_hu); tempValues.push_back(temp_hv);
-			initSetting.westBoundary.uniformTimeSeries.data.push_back(tempValues); 
+			initSetting.westBoundary.uniformTimeSeries.data.push_back(tempValues);
 		}
 	}
 
@@ -4984,11 +4957,11 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 			in >> temp_time >> temp_eta >> temp_hu >> temp_hv;
 			std::vector<float> tempValues;
 			tempValues.push_back(temp_time); tempValues.push_back(temp_eta); tempValues.push_back(temp_hu); tempValues.push_back(temp_hv);
-			initSetting.eastBoundary.uniformTimeSeries.data.push_back(tempValues); 
+			initSetting.eastBoundary.uniformTimeSeries.data.push_back(tempValues);
 		}
 	}
 
-	
+
 	if (initSetting.northBoundary.type == "UniformTimeSeries"){
 		std::ifstream in ((initSetting.northBoundary.uniformTimeSeries.fileName).c_str());
 		skipCommentsInFileStream(in);
@@ -4997,10 +4970,10 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 			in >> temp_time >> temp_eta >> temp_hu >> temp_hv;
 			std::vector<float> tempValues;
 			tempValues.push_back(temp_time); tempValues.push_back(temp_eta); tempValues.push_back(temp_hu); tempValues.push_back(temp_hv);
-			initSetting.northBoundary.uniformTimeSeries.data.push_back(tempValues); 
+			initSetting.northBoundary.uniformTimeSeries.data.push_back(tempValues);
 		}
 	}
-	
+
 	if (initSetting.southBoundary.type == "UniformTimeSeries"){
 		std::ifstream in ((initSetting.southBoundary.uniformTimeSeries.fileName).c_str());
 		skipCommentsInFileStream(in);
@@ -5009,7 +4982,7 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 			in >> temp_time >> temp_eta >> temp_hu >> temp_hv;
 			std::vector<float> tempValues;
 			tempValues.push_back(temp_time); tempValues.push_back(temp_eta); tempValues.push_back(temp_hu); tempValues.push_back(temp_hv);
-			initSetting.southBoundary.uniformTimeSeries.data.push_back(tempValues); 
+			initSetting.southBoundary.uniformTimeSeries.data.push_back(tempValues);
 		}
 	}
 }
@@ -5022,7 +4995,7 @@ void ShallowWaterEngine::fillConstantBuffers()
 {
     const float W = GetSetting("valley_width");
     const float L = GetSetting("valley_length");
-    
+
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
 
@@ -5049,7 +5022,7 @@ void ShallowWaterEngine::fillConstantBuffers()
 
 	cb.is_dissipation_threshold_on  = GetIntSetting("Dissipation Intensity");
 	cb.dissipation_threshold  = GetSetting("Dissipation Threshold");
-	
+
 	cb.terrain_tex_scale = XMFLOAT2(W / (nx-1) / terrain_tex_width, L / (ny-1) / terrain_tex_length);
     cb.world_to_grass_tex_x = 1.0f / terrain_tex_width;
     cb.world_to_grass_tex_y = 1.0f / terrain_tex_length;
@@ -5065,7 +5038,7 @@ void ShallowWaterEngine::fillConstantBuffers()
 */
 	cb.water_colormap_min = GetSetting("Colormap Min");
 	cb.water_colormap_max =  GetSetting("Colormap Max");
-		
+
 	cb.terrain_colormap_min = GetSetting("Colormap Min ");
 	cb.terrain_colormap_max =  GetSetting("Colormap Max ");
 
@@ -5095,14 +5068,14 @@ void ShallowWaterEngine::fillConstantBuffers()
     cb.specular_exponent = SPECULAR_EXPONENT;
 
 	cb.attenuation_1 = GetSetting("attenuation_1");
-	
+
     cb.attenuation_2 = GetSetting("attenuation_2");
 	/*
     cb.deep_r = GetSetting("deep_r");
     cb.deep_g = GetSetting("deep_g");
     cb.deep_b = GetSetting("deep_b");
 
-	
+
 	cb.attenuation_1 = ATTENUATION_1;
     cb.attenuation_2 = ATTENUATION_2;
 	*/
@@ -5120,7 +5093,7 @@ void ShallowWaterEngine::fillConstantBuffers()
 */
 	cb.zScale = GetSetting("Vertical_Scale");
 	cb.seaLevel = initSetting.stillWaterElevation;
-		
+
 	static bool firstCall = true;
 	static int shading_status = GetIntSetting("Surface Shading");
 	if (shading_status != GetIntSetting("Surface Shading") || firstCall)
@@ -5132,7 +5105,7 @@ void ShallowWaterEngine::fillConstantBuffers()
 				loadColormap(shading_status);
 				SetSettingD("fresnel_coeff",0);
 		}
-		
+
 	}
 
 	static int terrain_texture = GetIntSetting("Terrain Texture");
@@ -5153,14 +5126,14 @@ void ShallowWaterEngine::fillConstantBuffers()
 	cb.water_shading = GetIntSetting("Surface Shading") ? GetIntSetting("Shading Variable") + 1 : 0;
 	cb.terrain_shading = isTerraingTextureColormap(terrain_texture);
 	cb.fresnel_coeff = GetSetting("fresnel_coeff");
-	
+
     // setup matrix transforming (tex_x, tex_y, world_z, 1) into normalized device coordinates.
 
     const XMMATRIX tex_to_world( W / (nx - 1), 0,             0,  -W/2 - 2*W/(nx-1),
                                  0,            L / (ny - 1),  0,       - 2*L/(ny-1),
                                  0,            0,             1,  0,
                                  0,            0,             0,  1  );
-    
+
     const XMMATRIX translate_camera_pos( 1, 0, 0, -camera_x,
                                          0, 1, 0, -camera_y,
                                          0, 0, 1, -camera_z,
@@ -5208,35 +5181,12 @@ void ShallowWaterEngine::fillConstantBuffers()
     const float theta = GetSetting("Theta");  // 1=most dissipative, 2=most oscillatory, 1.3 = good default.
     const float g = GetSetting("gravity");
     const float dt = current_timestep;
-    
-	const float Khx = GetSetting("diffusion coef_X"); // SOON
-	const float Khy = GetSetting("diffusion coef_Y"); // SOON
-	const float delta_br = GetSetting("mixing length coef"); // SOON
-	const float Cx1 = GetSetting("point_SW_X"); // SOON
-	const float Cy1 = GetSetting("point_SW_Y"); // SOON
-	const float Cx2 = GetSetting("point_NE_X"); // SOON
-	const float Cy2 = GetSetting("point_NE_Y"); // SOON
-	const float Ci = GetSetting("intensity"); // SOON
-	const float isScalarOn = GetSetting("continuous injection"); // SOON
 
-	const float CSC = correction_steps_count;
 
     const float dx = W / (nx-1);
     const float dy = L / (ny-1);
 
-	sb.PI_sim = PI; // SOON
-	sb.Khx = Khx; // SOON
-	sb.Khy = Khy; // SOON
-	sb.delta_br = delta_br; // SOON
-	sb.Cx1 = Cx1; // SOON
-	sb.Cy1 = Cy1; // SOON
-	sb.Cx2 = Cx2; // SOON
-	sb.Cy2 = Cy2; // SOON
-	sb.Ci = Ci; // SOON
-	sb.isScalarOn = isScalarOn; // SOON
 
-	sb.CSC = CSC;
-    
 	sb.two_theta = 2 * theta;
     sb.two_over_nx_plus_four = 2.0f / (nx+4);
     sb.two_over_ny_plus_four = 2.0f / (ny+4);
@@ -5315,7 +5265,7 @@ void ShallowWaterEngine::createDepthStencil(int w, int h)
         throw Coercri::DXError("Failed to create depth stencil texture", hr);
     }
     m_psDepthStencil.reset(pDepthStencil);
-    
+
     D3D11_DEPTH_STENCIL_VIEW_DESC vd;
     memset(&vd, 0, sizeof(vd));
     vd.Format = td.Format;
@@ -5346,8 +5296,8 @@ void ShallowWaterEngine::loadGraphics()
         throw Coercri::DXError("Failed to create sampler state", hr);
     }
     m_psLinearSamplerState.reset(sampler);
-	
-	
+
+
 }
 
 void ShallowWaterEngine::loadTerrainGrid(int shading)
@@ -5355,7 +5305,7 @@ void ShallowWaterEngine::loadTerrainGrid(int shading)
 
 	std::ifstream str((initSetting.exePath + "/graphics/textures/grid.bmp").c_str(), std::ios::binary);
     boost::shared_ptr<Coercri::PixelArray> parr = Coercri::LoadBMP(str);
-    
+
     CreateTextureWithMips(device,
                           parr->getWidth(),
                           parr->getHeight(),
@@ -5364,9 +5314,9 @@ void ShallowWaterEngine::loadTerrainGrid(int shading)
                           m_psGridTextureView);
 
 }
-void ShallowWaterEngine::loadTerrainShading(int shading) 
+void ShallowWaterEngine::loadTerrainShading(int shading)
 {
-	
+
 	//TODO: Make a for loop to load all bmp files in the texture directory.
 	std::string shading_filename = "";
 
@@ -5406,7 +5356,7 @@ void ShallowWaterEngine::loadTerrainShading(int shading)
 
     std::ifstream str((initSetting.exePath + "/graphics/textures/" + shading_filename).c_str(), std::ios::binary);
     boost::shared_ptr<Coercri::PixelArray> parr = Coercri::LoadBMP(str);
-    
+
     CreateTextureWithMips(device,
                           parr->getWidth(),
                           parr->getHeight(),
@@ -5441,7 +5391,7 @@ void ShallowWaterEngine::loadColormap(int shading)
     }
     std::ifstream str((initSetting.exePath + "/graphics/colormaps/" + shading_filename).c_str(), std::ios::binary);
     boost::shared_ptr<Coercri::PixelArray> parr = Coercri::LoadBMP(str);
-    
+
     CreateTextureWithMips(device,
                           parr->getWidth(),
                           parr->getHeight(),
@@ -5571,7 +5521,7 @@ void ShallowWaterEngine::loadSkybox(int skybox_type)
         0.5f, -0.5f, -0.5f,
         0.5f, 0.5f, -0.5f,
         0.5f, 0.5f, 0.5f,
-        
+
         // up (+Z)
         -0.5f, -0.5f, 0.5f,
         0.5f, -0.5f, 0.5f,
@@ -5588,7 +5538,7 @@ void ShallowWaterEngine::loadSkybox(int skybox_type)
         -0.5f, -0.5f, -0.5f,
         -0.5f, 0.5f, -0.5f,
     };
-   
+
     D3D11_BUFFER_DESC bd;
     memset(&bd, 0, sizeof(bd));
     bd.ByteWidth = sizeof(vertices);
@@ -5672,14 +5622,14 @@ void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt
         raiseLowerTerrain(world_x, world_y, dt);
         return;
     }
-    
+
     const float W = GetSetting("valley_width");
     const float L = GetSetting("valley_length");
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
     const float brush_radius = GetSetting("left_mouse_radius");
     const float strength = GetSetting("left_mouse_strength") * dt;
-    
+
     // transformation from world coords to texture index.
     const float world_to_idx_x_scale = (nx-1)/W;
     const float world_to_idx_x_bias = (nx+4)/2.0f;
@@ -5734,7 +5684,7 @@ void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt
 		cb.disp_A = cb.disp_B = cb.disp_C = cb.disp_D = 0; // SOON
 		break;
 	}
-    
+
     context->UpdateSubresource(m_psLeftMouseConstantBuffer.get(),
                                0, 0, &cb, 0, 0);
 
@@ -5749,7 +5699,7 @@ void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt
     const int ix_max = std::max(0, std::min(nx+4, centre_ix + radius_x + 1));  // exclusive
     const int iy_min = std::max(0, std::min(ny+4, centre_iy - radius_y));
     const int iy_max = std::max(0, std::min(ny+4, centre_iy + radius_y + 1));
-    
+
     // do the copy
     D3D11_BOX src_box;
     src_box.left = ix_min;
@@ -5769,7 +5719,7 @@ void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt
 
     // now we can set up the pixel shader to input from xflux texture,
     // and write back to current state texture.
-    
+
     context->ClearState();
 
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -5812,13 +5762,13 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
     const float dx = W / (nx-1);
-    const float dy = L / (ny-1);    
+    const float dy = L / (ny-1);
     const float brush_radius = GetSetting("left_mouse_radius") * 2; // *2 to account for 'gaussian' nature of brush
     float strength = GetSetting("left_mouse_strength");
-    const int action = GetIntSetting("left_mouse_action");    
+    const int action = GetIntSetting("left_mouse_action");
     float displacement;
     if (action == LM_LOWER_TERRAIN) displacement = -strength*dt; else displacement = strength*dt;
-    
+
     const float world_to_idx_x_scale = (nx-1)/W;
     const float world_to_idx_x_bias = (nx+4)/2.0f;
     const float world_to_idx_y_scale = (ny-1)/L;
@@ -5832,7 +5782,7 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
     const int ix_min = std::max(0, std::min(nx+4, centre_ix - radius_x));   // inclusive
     const int ix_max = std::max(0, std::min(nx+4, centre_ix + radius_x + 1));  // exclusive
     const int iy_min = std::max(0, std::min(ny+4, centre_iy - radius_y));
-    const int iy_max = std::max(0, std::min(ny+4, centre_iy + radius_y + 1));    
+    const int iy_max = std::max(0, std::min(ny+4, centre_iy + radius_y + 1));
 
     D3D11_BOX src_box;
     src_box.left = ix_min;
@@ -5857,12 +5807,12 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
 
             // have to be careful about the exact definitions of BX, BY, BA (see terrain_heightfield.cpp)
             // (Water level w must be brought up in line with BA)
-            
+
             const float wy_plus = (iy + 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
             const float wy_minus = (iy - 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
 
             char * row_ptr = static_cast<char*>(m.msr.pData) + m.msr.RowPitch * iy;
-            
+
             for (int ix = ix_min; ix < ix_max; ++ix) {
 
                 const float wx_plus = (ix + 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
@@ -5887,7 +5837,7 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
                                    0,  // dest z
                                    m_psFullSizeStagingTexture.get(),  // src texture
                                    0,  // subresource
-                                   &src_box);    
+                                   &src_box);
 
     // Now we are going to update the in-memory copy of BottomTexture and
     // upload it to the GPU via UpdateSubresource.
@@ -5898,12 +5848,12 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
         const float wy_minus = (iy - 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
 
         BottomEntry * row_ptr = &g_bottom[iy * (nx+4)];
-            
+
         for (int ix = ix_min; ix < ix_max; ++ix) {
-            
+
             const float wx_plus = (ix + 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
             const float wx_minus = (ix - 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-            
+
             const float plus_plus = GaussianBrush(wx_plus, wy_plus, brush_radius) * displacement;
             const float plus_minus = GaussianBrush(wx_plus, wy_minus, brush_radius) * displacement;
             const float minus_plus = GaussianBrush(wx_minus, wy_plus, brush_radius) * displacement;
@@ -5925,14 +5875,14 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
                                0);  // depth pitch (unused)
 
     // more crappy copy paste code...
-    
+
     for (int iy = iy_min; iy < iy_max; ++iy) {
 
         const float wy_plus = (iy + 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
         const float wy_minus = (iy - 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-        
+
         TerrainEntry * row_ptr = &g_terrain_heightfield[iy * (nx+4)];
-            
+
         for (int ix = ix_min; ix < ix_max; ++ix) {
 
             const float wx_plus = (ix + 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
@@ -5942,21 +5892,21 @@ void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float d
             const float plus_minus = GaussianBrush(wx_plus, wy_minus, brush_radius) * displacement;
             const float minus_plus = GaussianBrush(wx_minus, wy_plus, brush_radius) * displacement;
             const float minus_minus = GaussianBrush(wx_minus, wy_minus, brush_radius) * displacement;
-            
+
             TerrainEntry * ptr = row_ptr + ix;
 
             ptr->B += (plus_plus + plus_minus + minus_plus + minus_minus)/4;
             ptr->dBdx += (plus_plus + plus_minus - minus_plus - minus_minus) / (2*dx);
             ptr->dBdy += (plus_plus + minus_plus - plus_minus - minus_minus) / (2*dy);
         }
-    }  
+    }
 
     context->UpdateSubresource(m_psTerrainTexture.get(),  // dest texture
                                0,  // subresource
                                &src_box,  // dest box
                                &g_terrain_heightfield[iy_min * (nx+4) + ix_min],  // src data
                                (nx+4) * 3 * sizeof(float),   // row pitch
-                               0);  // depth pitch (unused)    
+                               0);  // depth pitch (unused)
 
 	if (initSetting.isBoussinesq){ // jewon boussinesq
 	createTridiagonalCoefTextures();
@@ -5970,7 +5920,7 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
     // quickly, don't care about efficiency at this point :)
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
- 
+
 /////////////
 
     context->CopySubresourceRegion(m_psFullSizeStagingTexture.get(),
@@ -5993,11 +5943,11 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
         TerrainEntry * row_ptr_t = &g_terrain_heightfield[iy * (nx+4)];
 		char * row_ptr_w = static_cast<char*>(m.msr.pData) + m.msr.RowPitch * iy;
         for (int ix = 0; ix < nx + 4; ++ix) {
-            
+
 			BottomEntry * ptr_b = row_ptr_b + ix;
 			float * ptr_w = reinterpret_cast<float*>(row_ptr_w) + 4 * ix;
 			TerrainEntry * ptr_t = row_ptr_t + ix;
-			
+
 			if ((*ptr_w) - ptr_b->BA < 0.01){
 				if (ptr_b->BA < initSetting.stillWaterElevation){
 					*ptr_w = initSetting.stillWaterElevation;
@@ -6005,12 +5955,12 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
 					*ptr_w += shift_up;
 				}
 			}
-			
+
 			ptr_b->BX += shift_up;
 			ptr_b->BY += shift_up;
 			ptr_b->BA += shift_up;
 
-			
+
 			ptr_t->B += shift_up;
 
 
@@ -6022,7 +5972,7 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
                                0,  // dest box
                                &g_bottom[0],  // src data
                                (nx+4) * 3 * sizeof(float),   // row pitch
-                               0);  // depth pitch (unused) 
+                               0);  // depth pitch (unused)
 
     context->UpdateSubresource(m_psTerrainTexture.get(),  // dest texture
                                0,  // subresource
@@ -6038,7 +5988,7 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
                                0,  // dest z
                                m_psFullSizeStagingTexture.get(),  // src texture
                                0,  // subresource
-                               0);  
+                               0);
 
 	if (initSetting.isBoussinesq){ // jewon boussinesq
 	createTridiagonalCoefTextures();
@@ -6053,12 +6003,12 @@ void ShallowWaterEngine::setupMousePicking()
     Coercri::ComPtrWrapper<ID3DBlob> bytecode;
     CreateVertexShader(device, (initSetting.exePath + "/shaders/left_mouse.hlsl").c_str(), "LeftMouseVertexShader", bytecode, m_psLeftMouseVertexShader);
     CreatePixelShader(device, (initSetting.exePath + "/shaders/left_mouse.hlsl").c_str(), "LeftMousePixelShader", m_psLeftMousePixelShader);
-        
+
     // create input layout
     D3D11_INPUT_ELEMENT_DESC layout[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }
     };
-    
+
     ID3D11InputLayout *input_layout = 0;
     HRESULT hr = device->CreateInputLayout(&layout[0],
                                            1,

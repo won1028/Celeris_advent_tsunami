@@ -102,21 +102,6 @@ cbuffer SimConstBuffer : register( b0 )
 	int isManning;
 	float seaLevel;
 
-	float dissipation_threshold; // For visualization purposes, not simulation.
-	float whiteWaterDecayRate; // For visualization purposes, not simulation.
-
-	float Khx; // SOON
-	float Khy; // SOON
-	float delta_br; // SOON
-	float Cx1; // SOON
-	float Cy1; // SOON
-	float Cx2; // SOON
-	float Cy2; // SOON
-	float Ci; // SOON
-	int isScalarOn;
-
-	float CSC;
-
 	int NumberOfMakingWaves; // SOON
 	float4 wavesMaking[1000]; // SOON
 
@@ -244,7 +229,6 @@ Texture2D<float4> myRHS : register( t0 );
 Texture2D<float4> txH : register( t0 );
 Texture2D<float4> txU : register( t1 );
 Texture2D<float4> txV : register( t2 );
-Texture2D<float4> txC : register( t5 ); // SOON
 
 // normal texture
 // r = nX
@@ -401,25 +385,6 @@ void Reconstruct_Spherical( 			// jewon reconstruct
 		+ (z3 - mu) * (z3 - mu)) / 3.0f);
 }
 
-void ScalarReconstruct(float west, float here, float east,
-	out float out_west, out float out_east, out float standard_deviation)
-{
-	// west, here, east = values of U_bar at j-1, j, j+1 (or k-1, k, k+1)
-	// out_west, out_east = reconstructed values of U_west and U_east at (j,k)
-
-	//ST_: YOU MAY WANT TO ADD DISSPATION CORRECTION. LOOK INTO YOUR MATLAB CODE!
-
-	float z1 = 4.0f * (here - west);
-	float z2 = (east - west);
-	float z3 = 4.0f * (east - here);
-	float dx_grad_over_two = 0.25f * MinMod(z1, z2, z3);
-
-	float mu = 0.5f * (z1 + z2 + z3) / 3.0f;
-	standard_deviation = sqrt(((z1 - mu)*(z1 - mu) + (z2 - mu)*(z2 - mu) + (z3 - mu)*(z3 - mu)) / 3.0f);
-
-	out_east = here + dx_grad_over_two;
-	out_west = here - dx_grad_over_two;
-}
 
 void CorrectW(float B_west, float B_east, float w_bar,
               inout float w_west, inout float w_east)
@@ -523,7 +488,7 @@ void CorrectW_rev(float dx, float B_west2, float B_west, float B_here, float B_e
 	}
 }
 
-void CalcUVC(float4 h, float4 hu, float4 hv, float4 hc, out float4 u, out float4 v, out float4 cc)
+void CalcUV(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
 {
 	// in:  {hN, hE, hS, hW},  {huN, huE, huS, huW},  {hvN, hvE, hvS, hvW}
 	// out: {uN, uE, uS, uW},  {vN, vE, vS, vW}
@@ -533,10 +498,9 @@ void CalcUVC(float4 h, float4 hu, float4 hv, float4 hc, out float4 u, out float4
 	//const float4 divide_by_h =  h / max(h2 ,epsilon);
 	u = divide_by_h * hu;
 	v = divide_by_h * hv;
-	cc = divide_by_h * hc;
 }
 
-void CalcUVC2(float4 h, float4 hu, float4 hv, float4 hc, out float4 u, out float4 v, out float4 cc)
+void CalcUV2(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
 {
 	if (h.r > sqrt(sqrt(epsilon))) {
 		u.r = hu.r / h.r;
@@ -628,32 +592,6 @@ float NumericalFlux(float aplus, float aminus, float Fplus, float Fminus, float 
     }
 }
 
-void ScalarAntiDissipation(float uplus, float uminus, float aplus, float aminus, float epsilon, out float phi) {
-	float Fr;
-	if (aplus != 0 && aminus != 0) {
-		if (abs(uplus) >= abs(uminus)) {
-			Fr = abs(uplus) / aplus;
-		}
-		else {
-			Fr = abs(uminus) / aminus;
-		}
-		phi = (Fr + epsilon) / (Fr + 1);
-	}
-	else if (aplus == 0 || aminus == 0) {
-		phi = epsilon;
-	}
-}
-
-float SoluteInjection(int3 idx, float h, float Cx1, float Cy1, float Cx2, float Cy2, float Ci) // SOON
-{
-	if (pow(h, 4) > 0 && idx.r >= Cx1 && idx.r <= Cx2 && idx.g >= Cy1 && idx.g <= Cy2)
-	{
-		return Ci;
-	}
-	else {
-		return 0;
-	}
-}
 
 // Pass 1 -- Reconstruct h, u, v at the four edges of each cell.
 //
@@ -705,7 +643,6 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
     float4 w;    // {wN, wE, wS, wW}
     float4 hu;   // {huN, huE, huS, huW}
     float4 hv;   // {hvN, hvE, hvS, hvW}
-	float4 hc;   // {hcN, hcE, hcS, hcW} // SOON
 
 	float max_sd2 = 0.0f;
 	float temp_sd2 = 0.0f;
@@ -786,9 +723,6 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 						dy_global_sph, dy_global_sph,
 						hv.b, hv.r, temp_sd2);
 
-	ScalarReconstruct(in_west.a, in_here.a, in_east.a, hc.a, hc.g, temp_sd2); // SOON
-	ScalarReconstruct(in_south.a, in_here.a, in_north.a, hc.b, hc.r, temp_sd2); // SOON
-
 	float4 h;
 	float hbar = in_here.r - B_here;
 	// float dx_local, dy_local;
@@ -865,7 +799,7 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	output.h = h;
 	float4 u, v;
 
-	CalcUVC2(output.h, hu, hv, hc, output.u, output.v, output.c); // SOON
+	CalcUV2(output.h, hu, hv, output.u, output.v); // SOON
 
     // Calculate normal
 
@@ -920,10 +854,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
     const float vW_east = txV.Load(idx + int3(1,0,0)).a;
     const float vS_north = txV.Load(idx + int3(0,1,0)).b;
 
-	const float2 c_here = txC.Load(idx).rg; // SOON
-	const float cW_east = txC.Load(idx + int3(1, 0, 0)).a; // SOON
-	const float cS_north = txC.Load(idx + int3(0, 1, 0)).b; // SOON
-
 	// const float4 metric_here = txMetric.Load(idx); // jewon
 
 	// const float seclat_here = metric_here.b; // jewon
@@ -941,18 +871,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 	const float aminus = min(min(u_here.g - cNE.g, uW_east - cW), 0);
 	const float bplus = max(max(v_here.r + cNE.r, vS_north + cS), 0);
 	const float bminus = min(min(v_here.r - cNE.r, vS_north - cS), 0);
-
-	float phix, phiy;
-
-	const float Ceps = pow(10, -8);
-	float AntiOn = 1;
-	if (AntiOn == 1) {
-		ScalarAntiDissipation(uW_east, u_here.g, cNE.g, cW, Ceps, phix);
-		ScalarAntiDissipation(vS_north, v_here.r, cNE.r, cS, Ceps, phiy);
-	}
-	else {
-		phix = 1.0f; phiy = 1.0f;
-	}
 
 	// compute fluxes
     PASS_2_OUTPUT output = (PASS_2_OUTPUT) 0;
@@ -975,12 +893,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		h_here.g * u_here.g * v_here.g,
 		0);
 
-	output.xflux.a = NumericalFlux(aplus,
-		aminus,
-		hW_east * uW_east * cW_east,
-		h_here.g * u_here.g * c_here.g,
-		0);
-
 	output.yflux.r = NumericalFlux(bplus,
 		bminus,
 		hS_north * vS_north,
@@ -998,12 +910,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		hS_north * (vS_north * vS_north),
 		h_here.r * (v_here.r * v_here.r),
 		0);
-
-	output.yflux.a = NumericalFlux(bplus,
-		bminus,
-		hS_north * vS_north * cS_north,
-		h_here.r * v_here.r * c_here.r,
-		0); // SOON
 
 	output.xfluxG.r = NumericalFlux(aplus,
 		aminus,
@@ -1023,12 +929,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		0,
 		hW_east * vW_east - h_here.g * v_here.g);
 
-	output.xfluxG.a = NumericalFlux(aplus,
-		aminus,
-		0,
-		0,
-		phix * (hW_east * cW_east - h_here.g * c_here.g));
-
 	output.yfluxG.r = NumericalFlux(bplus,
 		bminus,
 		0,
@@ -1047,15 +947,7 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		h_here.r * (half_g * h_here.r),
 		hS_north * vS_north - h_here.r * v_here.r);
 
-	output.yfluxG.a = NumericalFlux(bplus,
-		bminus,
-		0,
-		0,
-		phiy * (hS_north * cS_north - h_here.r * c_here.r)); // SOON
-
 	float breaking_white = txAuxiliary2.Load(idx).a;
-
-	breaking_white *= pow(abs(whiteWaterDecayRate),dt);
 
 	// max_sd2 (i.e. b) varies in every time step, unlike r0
 	output.auxiliary = float4(txAuxiliary2.Load(idx).r, 0, txAuxiliary2.Load(idx).b, breaking_white);
@@ -1483,16 +1375,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 		// const float Psi2y = Bcoef_g * (d2_here) * (dd_by_dy * (eta_by_dx_dx + 2*eta_by_dy_dy) + dd_by_dx * eta_by_dx_dy);
 	}
 
-	const float Dxx = 0;
-	const float Dxy = 0;
-	const float Dyy = 0;
-
-	const float hc_by_dx_dx = Dxx * one_over_d2x_sph * (in_state_right.a - 2.0f * in_state_here.a + in_state_left.a); // SOON
-	// const float hc_by_dx_dx = Dxx * one_over_d2x * (in_state_right.a - 2.0f * in_state_here.a + in_state_left.a); // SOON
-	const float hc_by_dy_dy = Dyy * one_over_d2y * (in_state_up.a - 2.0f * in_state_here.a + in_state_down.a); // SOON
-	const float hc_by_dx_dy = 0.25f * Dxy * one_over_dx_sph * one_over_dy * (in_state_up_right.a - in_state_up_left.a - in_state_down_right.a + in_state_down_left.a); // SOON
-	// const float hc_by_dx_dy = 0.25f * Dxy * one_over_dx * one_over_dy * (in_state_up_right.a - in_state_up_left.a - in_state_down_right.a + in_state_down_left.a); // SOON
-
 	// jewon spherical coordinates source term
 	float continuity_metric = 0.0f;
 	float metric_x = 0.0f;
@@ -1607,7 +1489,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	// }
 
 	// time stepping (third order)
-	float wOut = 0, huOut = 0, hvOut = 0, hcOut = 0; // SOON
+	float wOut = 0, huOut = 0, hvOut = 0; // SOON
 	float addHu = 0.0f; // jewon
 	float addHv = 0.0f; // jewon
 
@@ -1618,7 +1500,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			dt * d_by_dt.g; // FG_Star is neglected
 		hvOut = myCoefMaty.r * in_state_down.b + myCoefMaty.g * in_state_here.b + myCoefMaty.b * in_state_up.b +
 			dt * d_by_dt.b; // FG_Star is neglected
-		hcOut = in_state_here.a + dt * d_by_dt.a; // SOON
 	}
 	else if (timeScheme == 1 || timeScheme == 2 || timeScheme == 3) // if time scheme is preditor or corrector
 	{
@@ -1647,8 +1528,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			hvOut = myCoefMaty.r * in_state_down.b + myCoefMaty.g * in_state_here.b + myCoefMaty.b * in_state_up.b +
 				dt / 12.0f * (23.0f * d_by_dt.b - 16.0f * oldies.b + 5.0f * oldOldies.b) +
 				addHv; // jewon
-
-			hcOut = in_state_here.a + dt / 12.0f * (23.0f * d_by_dt.a - 16.0f * oldies.a + 5.0f * oldOldies.a);
 		}
 		else if (timeScheme == 3) //if time scheme is adaptive predictor
 		{
@@ -1670,7 +1549,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			hvOut = myCoefMaty.r * in_state_down.b + myCoefMaty.g * in_state_here.b + myCoefMaty.b * in_state_up.b +
 				dt / 6.0f * (coef.r * d_by_dt.b + coef.g * oldies.b + coef.b * oldOldies.b) +
 				dt / 6.0f * (coef.r * derivativesGStar.r + coef.g * derivativesGStar.g + coef.b * derivativesGStar.b);
-			hcOut = in_state_here.a + dt / 6.0f * (coef.r * d_by_dt.a + coef.g * oldies.a + coef.b * oldOldies.a);
 		}
 		else if (timeScheme == 2) // if time scheme is corrector
 		{
@@ -1701,8 +1579,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			hvOut = myCoefMaty.r * current_state_down.b + myCoefMaty.g * current_state_here.b + myCoefMaty.b * current_state_up.b +
 				dt/24.0f * (9.0f*d_by_dt.b + 19.0f*predicted.b - 5.0f*oldies.b + 1.0f*oldOldies.b) +
 				addHv; // jewon
-
-			hcOut = current_state_here.a + dt / 24.0f * (9.0f * d_by_dt.a + 19.0f * predicted.a - 5.0f * oldies.a + 1.0f * oldOldies.a);
 		}
 	}
 

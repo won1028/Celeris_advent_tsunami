@@ -1235,6 +1235,9 @@ void readGraphicsInput_helper(TiXmlElement* root){
 			int type = initSetting.graphics.surfaceShading.type;
 			elem->QueryIntAttribute("type", &type);
 			initSetting.graphics.surfaceShading.type = NormalizeSurfaceShading(type);
+            float transparency = initSetting.graphics.surfaceShading.transparency;
+            elem->QueryFloatAttribute("transparency", &transparency);
+            initSetting.graphics.surfaceShading.transparency = ClampWaterTransparency(transparency);
 			for(TiXmlElement* elem2 = elem->FirstChildElement(); elem2 != NULL; elem2 = elem2->NextSiblingElement()){
 				std::string elem2Name = elem2->Value() ;
 				if(elem2Name == "colormap"){

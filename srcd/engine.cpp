@@ -1194,7 +1194,7 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
     createShadersAndInputLayout();
     createConstantBuffers();
     loadGraphics();
-    //createBlendState();
+    createWaterRenderStates();
     loadSkybox(2); // 2 is the default skybox.
     setupMousePicking();
 
@@ -3057,17 +3057,8 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
 
     // input assembler
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context->IASetInputLayout(m_psInputLayout.get());
 
-    ID3D11Buffer *vert_buf = m_psMeshVertexBuffer.get();
-    UINT stride = sizeof(MeshVertex);
-    const UINT offset = 0;
-    context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-    context->IASetIndexBuffer(m_psMeshIndexBuffer.get(), DXGI_FORMAT_R32_UINT, 0);
-
-    // vertex shader
-    context->VSSetShader(m_psWaterVertexShader.get(), 0, 0);
-
+    // vertex shader resources
     context->VSSetShaderResources(0, 1, &heightfield_tex);
     context->VSSetShaderResources(1, 1, &water_tex);
     context->VSSetShaderResources(2, 1, &normal_tex);
@@ -3087,8 +3078,7 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     vp.TopLeftY = 0;
     context->RSSetViewports(1, &vp);
 
-    // pixel shader
-    context->PSSetShader(m_psWaterPixelShader.get(), 0, 0);
+    // pixel shader resources
     context->PSSetShaderResources(0, 1, &grass_tex);
     context->PSSetShaderResources(1, 1, &skybox_tex);
 	context->PSSetShaderResources(2, 1, &colormap_tex);
@@ -3110,27 +3100,56 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     // set render target
     context->OMSetRenderTargets(1, &render_target_view, m_psDepthStencilView.get());
 
-    // draw the mesh
     const int mesh_width = GetIntSetting("mesh_size_x");
     const int mesh_height = GetIntSetting("mesh_size_y");
-    context->DrawIndexed(6 * (mesh_width - 1) * (mesh_height - 1), 0, 0);
+    const UINT index_count = 6 * (mesh_width - 1) * (mesh_height - 1);
 
-    // now setup for the terrain mesh
-    // (it uses the same mesh, but different shaders.)
-    context->VSSetShader(m_psTerrainVertexShader.get(), 0, 0);
-    context->PSSetShader(m_psTerrainPixelShader.get(), 0, 0);
+    auto bindMesh = [&]() {
+        context->IASetInputLayout(m_psInputLayout.get());
+        ID3D11Buffer* vert_buf = m_psMeshVertexBuffer.get();
+        const UINT stride = sizeof(MeshVertex), offset = 0;
+        context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
+        context->IASetIndexBuffer(m_psMeshIndexBuffer.get(), DXGI_FORMAT_R32_UINT, 0);
+    };
+    auto drawMesh = [&](ID3D11VertexShader* vs, ID3D11PixelShader* ps) {
+        context->VSSetShader(vs, 0, 0);
+        context->PSSetShader(ps, 0, 0);
+        context->DrawIndexed(index_count, 0, 0);
+    };
+    auto drawSkybox = [&]() {
+        context->IASetInputLayout(m_psSkyboxInputLayout.get());
+        ID3D11Buffer* vert_buf = m_psSkyboxVertexBuffer.get();
+        const UINT stride = 3 * sizeof(float), offset = 0;
+        context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
+        context->VSSetShader(m_psSkyboxVertexShader.get(), 0, 0);
+        context->PSSetShader(m_psSkyboxPixelShader.get(), 0, 0);
+        context->Draw(36, 0);
+    };
 
-    // draw the mesh
-    context->DrawIndexed(6 * (mesh_width - 1) * (mesh_height - 1), 0, 0);
+    const float transparency = ClampWaterTransparency(GetSetting("Water Transparency"));
+    if (transparency <= 0.0f) {
+        // Preserve the original opaque rendering order and depth-culling behavior.
+        bindMesh();
+        drawMesh(m_psWaterVertexShader.get(), m_psWaterPixelShader.get());
+        drawMesh(m_psTerrainVertexShader.get(), m_psTerrainPixelShader.get());
+        drawSkybox();
+    } else {
+        // Draw the background without writing depth, then the opaque terrain.
+        // This gives the water pass the correct color and depth to blend over.
+        context->OMSetDepthStencilState(m_psBackgroundDepthState.get(), 0);
+        drawSkybox();
+        context->OMSetDepthStencilState(nullptr, 0);
+        bindMesh();
+        drawMesh(m_psTerrainVertexShader.get(), m_psTerrainPixelShader.get());
 
-    // Now draw the skybox
-    context->IASetInputLayout(m_psSkyboxInputLayout.get());
-    vert_buf = m_psSkyboxVertexBuffer.get();
-    stride = 3 * sizeof(float);   // 3 coords per vertex
-    context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-    context->VSSetShader(m_psSkyboxVertexShader.get(), 0, 0);
-    context->PSSetShader(m_psSkyboxPixelShader.get(), 0, 0);
-    context->Draw(36, 0);
+        if (transparency < 1.0f) {
+            const float opacity = 1.0f - transparency;
+            const FLOAT blend_factor[4] = {opacity, opacity, opacity, opacity};
+            context->OMSetBlendState(m_psWaterBlendState.get(), blend_factor, 0xffffffff);
+            drawMesh(m_psWaterVertexShader.get(), m_psWaterPixelShader.get());
+            context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        }
+    }
 }
 
 
@@ -5380,28 +5399,49 @@ void ShallowWaterEngine::loadColormap(int shading)
                           m_psColormapTextureView);
 }
 
-/*
-void ShallowWaterEngine::createBlendState()
+void ShallowWaterEngine::createWaterRenderStates()
 {
-    D3D11_BLEND_DESC bd;
-    memset(&bd, 0, sizeof(bd));
-    bd.RenderTarget[0].BlendEnable = true;
-    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-    bd.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_ALPHA;
+    // Water alpha compositing is controlled by the GUI blend factor.
+    // C_out = opacity * C_water + (1 - opacity) * C_background.
+    D3D11_BLEND_DESC bd = {};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_BLEND_FACTOR;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_BLEND_FACTOR;
     bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
     bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 
-    ID3D11BlendState *blend_state;
+    ID3D11BlendState* blend_state = nullptr;
     HRESULT hr = device->CreateBlendState(&bd, &blend_state);
     if (FAILED(hr)) {
-        throw Coercri::DXError("Failed to create blend state", hr);
+        throw Coercri::DXError("Failed to create water blend state", hr);
     }
     m_psWaterBlendState.reset(blend_state);
+
+    // The skybox is the background for the transparent pass. It must not
+    // occlude the terrain or the water with a depth-buffer write.
+    D3D11_DEPTH_STENCIL_DESC dd = {};
+    dd.DepthEnable = FALSE;
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    dd.StencilEnable = FALSE;
+    dd.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
+    dd.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+    dd.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;
+    dd.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+    dd.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+    dd.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+    dd.BackFace = dd.FrontFace;
+
+    ID3D11DepthStencilState* depth_state = nullptr;
+    hr = device->CreateDepthStencilState(&dd, &depth_state);
+    if (FAILED(hr)) {
+        throw Coercri::DXError("Failed to create background depth state", hr);
+    }
+    m_psBackgroundDepthState.reset(depth_state);
 }
-*/
 
 void ShallowWaterEngine::loadSkybox(int skybox_type)
 {

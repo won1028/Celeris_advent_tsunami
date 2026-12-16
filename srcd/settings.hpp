@@ -236,9 +236,14 @@ struct CameraSetting{
 	float pitch, yaw;
 	CameraSetting() : fov(50), x(0), y(0), z(0), pitch(0), yaw(0){}
 };
+inline float ClampWaterTransparency(float value) {
+    return std::max(0.0f, std::min(value, 1.0f));
+}
+
 struct SurfaceShadingSetting{
 	ShadingOptions type;
 	int shadingVariable;
+    float transparency; // 0 = opaque, 1 = completely transparent
 	bool autoColormap;
 	bool autoInundationDepth;
 	bool showInundatedArea;
@@ -257,6 +262,7 @@ struct SurfaceShadingSetting{
 	SurfaceShadingSetting(){
 		type = BLUE_WHITE_RED_COLORMAP;
 		shadingVariable = 0; // 0 is eta
+        transparency = 0.35f;
 		autoColormap = true;
 		autoInundationDepth = true;
 		showInundatedArea = false;

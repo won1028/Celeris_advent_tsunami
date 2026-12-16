@@ -2,7 +2,8 @@
 <graphics>
 	<vertical scale = 1></vertical>
 	<!-- Uniform water = 0, Parula = 1, Jet = 2, Zebra = 3, Custom = 4, Blue = 5, Blue-White-Red = 6, JetX = 7 -->
-	<surfaceShading type = 6>
+	<!-- Water transparency: 0 = opaque, 1 = completely transparent -->
+	<surfaceShading type = 6 transparency = 0.35>
 		
 		<!-- Eta = 0, U = 1, V = 2, |U+V| = 3, Vorticity = 4 -->
 		<shadingVariable value =  0></shadingVariable>

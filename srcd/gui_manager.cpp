@@ -75,6 +75,7 @@ LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
         //SetSettingD("time_acceleration", 1);
 
 		SetSettingD("Surface Shading",  initSetting.graphics.surfaceShading.type);
+        SetSettingD("Water Transparency", initSetting.graphics.surfaceShading.transparency);
 		SetSettingD("Shading Variable", initSetting.graphics.surfaceShading.shadingVariable);
 
 		SetSettingD("Terrain Texture", initSetting.graphics.terrainTexture.type);

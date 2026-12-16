@@ -415,6 +415,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     v.skyboxType=c.integer("graphics.skybox",v.skyboxType,0,6);
     auto& surface=v.surfaceShading;
     surface.type=NormalizeSurfaceShading(c.integer("graphics.surface_shading",surface.type,PHOTOREALISTIC,JET_X_COLORMAP));
+    surface.transparency=ClampWaterTransparency(static_cast<float>(c.number("graphics.water_transparency",surface.transparency)));
     surface.shadingVariable=c.integer("graphics.shading_variable",surface.shadingVariable,0,6);
     surface.autoColormap=c.value("graphics.surface_auto_colormap",surface.autoColormap);
     surface.colormapMin=c.number("graphics.surface_min",surface.colormapMin);

@@ -140,6 +140,7 @@ private:
 	void fillUniformTimeSeriesMainMemoryBuffer();
     void fillConstantBuffers();
     void createDepthStencil(int w, int h);
+    void createWaterRenderStates();
     void loadGraphics();
 	void loadColormap(int shading);
 	void loadTerrainShading(int shading);
@@ -308,6 +309,8 @@ private:
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psGrassTexture, m_psColormapTexture, m_psGridTexture ;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psGrassTextureView, m_psColormapTextureView, m_psGridTextureView;
     Coercri::ComPtrWrapper<ID3D11SamplerState> m_psLinearSamplerState;
+    Coercri::ComPtrWrapper<ID3D11BlendState> m_psWaterBlendState;
+    Coercri::ComPtrWrapper<ID3D11DepthStencilState> m_psBackgroundDepthState;
 
     // skybox
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psSkyboxView;

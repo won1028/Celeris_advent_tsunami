@@ -225,27 +225,26 @@ private:
     // [4] = XFLUX_advective
     // [5] = YFLUX_advective
 	// [6] = normals
-	// [7] = SCALAR // SOON
-	// [8] = old_gradients
-	// [9] = old_old_gradients
-	// [10] = scratch_gradients
-	// [11] = predicted_gradients
-	// [12] = F_G_star_old_gradients
-	// [13] = F_G_star_old_old_gradients
-	// [14] = F_G_star_scratch_gradients
-	// [15] = F_G_star_predicted_gradients
-	// [16] = DXDY_new // SOON
-    // [17] = XFLUX_gravitational // SOON
-    // [18] = YFLUX_gravitational // SOON
-    // [19] = DT_LOCAL // SOON
-    // [20] = tempt (used as debugging)
-    // [21] = current state (used as old state for prediction and correction)
-    // [22] = tempt prev copy
-#define NUM_OF_TEXTURES 23 // SOON
+	// [7] = old_gradients
+	// [8] = old_old_gradients
+	// [9] = scratch_gradients
+	// [10] = predicted_gradients
+	// [11] = F_G_star_old_gradients
+	// [12] = F_G_star_old_old_gradients
+	// [13] = F_G_star_scratch_gradients
+	// [14] = F_G_star_predicted_gradients
+	// [15] = DXDY_new // SOON
+    // [16] = XFLUX_gravitational // SOON
+    // [17] = YFLUX_gravitational // SOON
+    // [18] = DT_LOCAL // SOON
+    // [19] = tempt (used as debugging)
+    // [20] = current state (used as old state for prediction and correction)
+    // [21] = tempt prev copy
+#define NUM_OF_TEXTURES 22 // SOON
 #define MAX_NUM_OF_IRREGULAR_WAVES 1000
-#define CURRENT_STATE 21 // SOON
-#define TEMPT_STATE 20 // jewon
-#define TEMPT_PREV 22 // jewon
+#define CURRENT_STATE 20 // SOON
+#define TEMPT_STATE 19 // jewon
+#define TEMPT_PREV 21 // jewon
 
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psSimTexture[NUM_OF_TEXTURES], m_psGetStatsTexture;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psSimTextureView[NUM_OF_TEXTURES];

@@ -1615,7 +1615,7 @@ float4 CopyFromXxAndXy( VS_OUTPUT input ) : SV_Target
     float4 result;
     const float huOut= Xx.Load(idx).g;
 	const float hvOut= Xy.Load(idx).b;
-	result = float4(txState.Load(idx).r, huOut, hvOut, txState.Load(idx).a); // SOON
+	result = float4(txState.Load(idx).r, huOut, hvOut, 0.0f);
 
     return result;
 }
@@ -1767,9 +1767,7 @@ ADD_SOLITARY_OUTPUT AddSolitaryWave(VS_OUTPUT input)
 	float3 solit_wave = solitaryWave (max(in_here.r - B_here,0), sw_param_H, sw_theta, sw_x_zero, sw_y_zero, idx.x*sw_dx, idx.y*sw_dy);
 
     ADD_SOLITARY_OUTPUT output;
-	output.newState = float4(in_here.r + solit_wave.r, in_here.g + solit_wave.g, in_here.b + solit_wave.b, in_here.a); // SOON
-	//output.newState = float4(in_here.r + 5.0f, in_here.g + 5 , in_here.b + 5, 0);
-	//output.newState = float4(5.0f, 5 ,  5, 0);
+	output.newState = float4(in_here.r + solit_wave.r, in_here.g + solit_wave.g, in_here.b + solit_wave.b, 0.0f);
     return output;
 }
 
@@ -2069,14 +2067,14 @@ float4 WestBoundaryPeriodic(VS_OUTPUT input) : SV_TARGET // SOON
 {
 	// periodic
 	const  float4 in_state_real = txState.Load(int3(input.tex_idx.x + boundary_nx - 5, input.tex_idx.y, 0)).rgba; // lynett
-	return float4(in_state_real.r, in_state_real.g, in_state_real.b, txBottom.Load(int3(input.tex_idx.x, input.tex_idx.y, 0)).b);
+	return float4(in_state_real.r, in_state_real.g, in_state_real.b, 0.0f);
 }
 
 float4 EastBoundaryPeriodic(VS_OUTPUT input) : SV_TARGET // SOON
 {
 	// periodic
 	const  float4 in_state_real = txState.Load(int3(input.tex_idx.x - boundary_nx + 5, input.tex_idx.y, 0)).rgba; // lynett
-	return float4(in_state_real.r, in_state_real.g, in_state_real.b, in_state_real.a);
+	return float4(in_state_real.r, in_state_real.g, in_state_real.b, 0.0f);
 }
 
 float4 NorthBoundaryPeriodic(VS_OUTPUT input) : SV_TARGET // SOON

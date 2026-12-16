@@ -16,7 +16,7 @@
  *   Copyright (C) 2012, Stephen Thompson.
  *
  *   This file is part of Celeris software. Celeris is an interactive
- *	 Boussinesq-type, coastal wave solver and visualizer. 
+ *	 Boussinesq-type, coastal wave solver and visualizer.
  *
  *   Celeris is free software: you can redistribute it
  *   and/or modify it under the terms of the GNU General Public
@@ -51,7 +51,7 @@ namespace {
             return strcmp(lhs, rhs) < 0;
         }
     };
-    
+
     std::map<const char*, Setting*, CompareStr> g_name_to_setting;
 }
 
@@ -95,26 +95,9 @@ Setting g_settings[] =
         { "v", "", S_LABEL },
 
         // SETTINGS TAB
-        
-		{ "SCALAR", "", S_NEW_TAB }, // SOON
-		{ "Diffusion coefficient", "", S_NULL }, // SOON
-		{ "diffusion coef_X", "m s^-2", S_SLIDER, R_NONE, 0, 1}, // SOON
-		{ "diffusion coef_Y", "m s^-2", S_SLIDER, R_NONE, 0, 1}, // SOON
-		{ "" }, // SOON
-
-		{ "Breaking-induced eddy viscosity", "", S_NULL }, // SOON
-		{ "mixing length coef", "m s^-2", S_SLIDER, R_NONE, 0, 1.5, 1.0 }, // SOON
-		{ "" }, // SOON
-
-		{ "continuous injection", "", S_CHECKBOX, R_NONE, 0, 1 },
-		{ "point_SW_X", "", S_TEXTFIELD, R_MESH, 10, 1200, 0}, // SOON
-		{ "point_SW_Y", "", S_TEXTFIELD, R_MESH, 10, 1200, 0}, // SOON
-		{ "point_NE_X", "", S_TEXTFIELD, R_MESH, 10, 1200, 0}, // SOON
-		{ "point_NE_Y", "", S_TEXTFIELD, R_MESH, 10, 1200, 0}, // SOON
-		{ "intensity", "", S_SLIDER, R_NONE, 0, 1 }, // SOON
 
         { "settings", "", S_NEW_TAB },
-        
+
         //{ "mesh_size_x", "", S_SLIDER_MULT_4, R_MESH, 10, 1200 },
 		{ "mesh_size_x", "", S_TEXTFIELD, R_MESH, 10, 1200, 0},
         //{ "mesh_size_y", "", S_SLIDER_MULT_4, R_MESH, 10, 1200 },
@@ -158,13 +141,13 @@ Setting g_settings[] =
         { "gradient_bottom", "", S_SLIDER, R_TERRAIN, 0, 0.5 },
         { "valley_shape", "", S_SLIDER, R_TERRAIN, 1, 4 },
         { "" },
-       
+
         { "channel_depth_top", "m", S_SLIDER, R_TERRAIN, 0, 10 },
         { "channel_depth_bottom", "m", S_SLIDER, R_TERRAIN, 0, 10 },
         { "channel_width_top", "m", S_SLIDER, R_TERRAIN, 0, 100 },
         { "channel_width_bottom", "m", S_SLIDER, R_TERRAIN, 0, 100 },
         { "" },
-   
+
         { "dam_on", "", S_CHECKBOX, R_TERRAIN, 0, 1 },
         { "dam_height", "m", S_SLIDER, R_TERRAIN, 0, 100 },
         { "dam_position", "m", S_SLIDER, R_TERRAIN, 0, 1000 },
@@ -172,38 +155,38 @@ Setting g_settings[] =
         { "dam_middle_height", "m", S_SLIDER, R_TERRAIN, -10, 10 },
         { "dam_thickness", "m", S_SLIDER, R_TERRAIN, 0, 100 },
         { "" },
-             
+
         { "meander_wavelength", "m", S_SLIDER, R_TERRAIN, 10, 1000 },
         { "meander_amplitude", "m", S_SLIDER, R_TERRAIN, 0, 50 },
         { "meander_fractal", "", S_SLIDER, R_TERRAIN, 0, 1 },
 
 
         // SEA TAB
-        
+
         { "sea", "", S_NEW_TAB },
 
         { "use_sea_level", "", S_CHECKBOX, R_NONE, 0, 1 },
-        
+
         { "" },
-        
+
         { "sa1", "m",    S_SLIDER, R_NONE, 0, 1 },
         { "sk1", "m^-1", S_SLIDER, R_NONE, 0, 1 },
         { "sk1_dir", "", S_SLIDER, R_NONE, 0, 2*PI },
         { "so1", "s^-1", S_SLIDER, R_NONE, 0, 10 },
         { "" },
-        
+
         { "sa2", "m",    S_SLIDER, R_NONE, 0, 1 },
         { "sk2", "m^-1", S_SLIDER, R_NONE, 0, 1 },
         { "sk2_dir", "", S_SLIDER, R_NONE, 0, 2*PI },
         { "so2", "s^-1", S_SLIDER, R_NONE, 0, 10 },
         { "" },
-        
+
         { "sa3", "m",    S_SLIDER, R_NONE, 0, 1 },
         { "sk3", "m^-1", S_SLIDER, R_NONE, 0, 1 },
         { "sk3_dir", "", S_SLIDER, R_NONE, 0, 2*PI },
         { "so3", "s^-1", S_SLIDER, R_NONE, 0, 10 },
         { "" },
-        
+
         { "sa4", "m",    S_SLIDER, R_NONE, 0, 1 },
         { "sk4", "m^-1", S_SLIDER, R_NONE, 0, 1 },
         { "sk4_dir", "", S_SLIDER, R_NONE, 0, 2*PI },
@@ -242,8 +225,8 @@ Setting g_settings[] =
 
         { "graphics", "", S_NEW_TAB },
 		{""},
-		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, 0, 4, 0 },		
-		{ "Shading Variable", "", S_WATER_SURFACE_SHADING_VARIABLE, R_NONE, 0, 3, 0 },		
+		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, 0, 4, 0 },
+		{ "Shading Variable", "", S_WATER_SURFACE_SHADING_VARIABLE, R_NONE, 0, 3, 0 },
 		{ "Colormap Max", "", S_SLIDER, R_NONE, -1, 1 },
 		{ "Colormap Min", "", S_SLIDER, R_NONE, -1, 1 },
 		{ "Vertical_Scale", "", S_SLIDER, R_NONE, 1, 100 },
@@ -252,7 +235,7 @@ Setting g_settings[] =
 		{ "Colormap Max ", "", S_SLIDER, R_NONE, -1, 1 },
 		{ "Colormap Min ", "", S_SLIDER, R_NONE, -1, 1 },
 		{""},
-		{ "Skybox", "", S_SKYBOX_TEXTURE, R_NONE, 0, 4, 0 },		
+		{ "Skybox", "", S_SKYBOX_TEXTURE, R_NONE, 0, 4, 0 },
 		{""},
 		{ "Grid", "", S_CHECKBOX, R_NONE, 0, 1 },
 		{ "Grid Scale", "", S_SLIDER, R_NONE, 0.5, 20 },
@@ -274,7 +257,7 @@ Setting g_settings[] =
         //{ "specular_intensity", "", S_SLIDER, R_NONE, 0, 2 },
         //{ "specular_exponent", "", S_SLIDER, R_NONE, 0, 60 },
         { "refractive_index", "", S_SLIDER, R_NONE, 1, 3 },
-		
+
 
 		{ "attenuation_1", "", S_SLIDER, R_NONE, 0, 1.0 },
         { "attenuation_2", "", S_SLIDER, R_NONE, 0, 2.0 },
@@ -287,7 +270,7 @@ Setting g_settings[] =
         // NON TABBED WIDGETS
 
         { "", "", S_NEW_TAB },
-        
+
         {}   // Null terminator
     };
 
@@ -308,7 +291,7 @@ float GetSetting(const char *name)
 
     std::map<const char*, Setting*, CompareStr>::iterator it = g_name_to_setting.find(name);
     if (it == g_name_to_setting.end()) std::abort();
-    
+
     return float(it->second->value);
 }
 

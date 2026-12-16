@@ -1523,6 +1523,41 @@ bool ShallowWaterEngine::projectSeaLevel(double x, double y, float& px, float& p
     return true;
 }
 
+namespace {
+void cameraPerspective(int vw, int vh, float& xp, float& yp)
+{
+    const float fov = GetSetting("fov"); // horizontal field of view in degrees
+    const float fov_r = fov / 45.0f * std::atan(1.0f);
+    xp = 1.0f / std::tan(fov_r * 0.5f);
+    yp = float(std::max(1, vw)) / float(std::max(1, vh)) * xp;
+}
+}
+
+float ShallowWaterEngine::cameraGroundClearance() const
+{
+    const float dx = GetSetting("valley_width") / std::max(1.0f, GetSetting("mesh_size_x") - 1.0f);
+    const float dy = GetSetting("valley_length") / std::max(1.0f, GetSetting("mesh_size_y") - 1.0f);
+    return std::max(0.001f, 0.5f * std::min(dx, dy));
+}
+
+void ShallowWaterEngine::getFixedViewCamera(float& x, float& y, float& z,
+                                           float& yaw_, float& pitch_, int vw, int vh) const
+{
+    float xp, yp;
+    cameraPerspective(vw, vh, xp, yp);
+    const float width = GetSetting("valley_width");
+    const float length = GetSetting("valley_length");
+    const float scale = GetSetting("Vertical_Scale");
+    const float top = std::max(initSetting.max_positive_bathy, initSetting.stillWaterElevation) * scale;
+    // Fit both projected spans, with the same margin for fixed and initial free view.
+    const float distance = 0.51f * std::max(width * xp, length * yp);
+    x = 0.0f;
+    y = length * 0.5f;
+    z = top + std::max(distance, 2.0f * cameraGroundClearance());
+    pitch_ = -2.0f * std::atan(1.0f);
+    yaw_ = 0.0f;
+}
+
 void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float pitch_, int vw, int vh, bool fixedView)
 {
     pitch = pitch_;
@@ -1530,33 +1565,46 @@ void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float
     camera_x = x;
     camera_y = y;
     camera_z = z;
-
     vp_width = vw;
     vp_height = vh;
 
-    near_plane_dist = std::min(GetSetting("valley_width")/(GetSetting("mesh_size_x")-1)/2.0f, GetSetting("valley_length")/(GetSetting("mesh_size_y")-1)/2.0f);;
-    far_plane_dist = 5 * std::max(GetSetting("valley_width"), GetSetting("valley_length"));
+    if (fixedView)
+        getFixedViewCamera(camera_x, camera_y, camera_z, yaw, pitch, vw, vh);
 
-    const float fov = GetSetting("fov");  // x fov in degrees
-    const float fov_r = fov / 45.0f * std::atan(1.0f);
-    xpersp = 1.0f / tan(fov_r * 0.5f);
-    ypersp = float(std::max(1, vw)) / float(std::max(1, vh)) * xpersp;
+    cameraPerspective(vw, vh, xpersp, ypersp);
 
-    if (fixedView) {
-        const float width = GetSetting("valley_width");
-        const float length = GetSetting("valley_length");
-        const float scale = GetSetting("Vertical_Scale");
-        const float top = std::max(initSetting.max_positive_bathy, initSetting.stillWaterElevation) * scale;
-        const float bottom = initSetting.min_negative_bathy * scale;
-        // Fit both projected spans, including a small margin at the highest terrain.
-        const float distance = 0.51f * std::max(width * xpersp, length * ypersp);
-        camera_x = 0;
-        camera_y = length * 0.5f;
-        camera_z = top + std::max(distance, 2.0f * near_plane_dist);
-        pitch = -2.0f * std::atan(1.0f);
-        yaw = 0;
-        far_plane_dist = std::max(far_plane_dist, camera_z - bottom + distance);
-    }
+    // Fit the view-depth interval of the domain's bounding box. A fixed
+    // five-domain-width far plane clips distant views; expanding it alone
+    // also wastes depth precision. Use an adaptive near/far pair instead.
+    const double width = GetSetting("valley_width");
+    const double length = GetSetting("valley_length");
+    const double span = std::max(width, length);
+    const double scale = GetSetting("Vertical_Scale");
+    const double clearance = cameraGroundClearance();
+    const double margin = std::max(0.02 * span, std::max(100.0 * std::abs(scale), 4.0 * clearance));
+    const double sea_z = double(initSetting.stillWaterElevation) * scale;
+    const double top = std::max(double(initSetting.max_positive_bathy) * scale, sea_z) + margin;
+    const double bottom = std::min(double(initSetting.min_negative_bathy) * scale, sea_z) - margin;
+
+    // Camera forward axis, consistent with projectSeaLevel and tex_to_clip.
+    const double fx = std::cos(double(pitch)) * std::sin(double(yaw));
+    const double fy = std::cos(double(pitch)) * std::cos(double(yaw));
+    const double fz = std::sin(double(pitch));
+    const double centerDepth = fx * (-double(camera_x))
+        + fy * (0.5 * length - double(camera_y))
+        + fz * (0.5 * (top + bottom) - double(camera_z));
+    const double halfDepth = std::abs(fx) * 0.5 * width
+        + std::abs(fy) * 0.5 * length
+        + std::abs(fz) * 0.5 * (top - bottom);
+
+    // If the entire domain is ahead of the camera, move the near plane
+    // farther out without clipping it (important for FP32 and depth precision).
+    const double firstDepth = centerDepth - halfDepth;
+    const double lastDepth = centerDepth + halfDepth;
+    near_plane_dist = float(std::max(clearance, 0.5 * firstDepth));
+    // No fixed upper distance: the far plane follows the farthest domain point.
+    far_plane_dist = float(std::max(double(near_plane_dist) + margin,
+                                    std::max(span, lastDepth + margin)));
 
     fillConstantBuffers();
 }
@@ -3117,6 +3165,9 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
         context->DrawIndexed(index_count, 0, 0);
     };
     auto drawSkybox = [&]() {
+        // The skybox is at depth 1 and never writes depth; drawn last in the
+        // opaque pass, it can fill only pixels not covered by the meshes.
+        context->OMSetDepthStencilState(m_psBackgroundDepthState.get(), 0);
         context->IASetInputLayout(m_psSkyboxInputLayout.get());
         ID3D11Buffer* vert_buf = m_psSkyboxVertexBuffer.get();
         const UINT stride = 3 * sizeof(float), offset = 0;
@@ -3124,6 +3175,7 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
         context->VSSetShader(m_psSkyboxVertexShader.get(), 0, 0);
         context->PSSetShader(m_psSkyboxPixelShader.get(), 0, 0);
         context->Draw(36, 0);
+        context->OMSetDepthStencilState(nullptr, 0);
     };
 
     const float transparency = ClampWaterTransparency(GetSetting("Water Transparency"));
@@ -3136,9 +3188,7 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     } else {
         // Draw the background without writing depth, then the opaque terrain.
         // This gives the water pass the correct color and depth to blend over.
-        context->OMSetDepthStencilState(m_psBackgroundDepthState.get(), 0);
         drawSkybox();
-        context->OMSetDepthStencilState(nullptr, 0);
         bindMesh();
         drawMesh(m_psTerrainVertexShader.get(), m_psTerrainPixelShader.get());
 
@@ -5420,12 +5470,12 @@ void ShallowWaterEngine::createWaterRenderStates()
     }
     m_psWaterBlendState.reset(blend_state);
 
-    // The skybox is the background for the transparent pass. It must not
-    // occlude the terrain or the water with a depth-buffer write.
+    // The skybox lies at the far plane (depth 1). A read-only LESS_EQUAL
+    // test permits it on the cleared background but rejects covered pixels.
     D3D11_DEPTH_STENCIL_DESC dd = {};
-    dd.DepthEnable = FALSE;
+    dd.DepthEnable = TRUE;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-    dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    dd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
     dd.StencilEnable = FALSE;
     dd.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
     dd.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;

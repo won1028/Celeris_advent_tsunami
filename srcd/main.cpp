@@ -210,10 +210,6 @@ public:
 
     void updateFreeCamera(float dt)
     {
-        // HACK to communicate camera resets back from the gui.
-        gui_manager.getCameraReset(cam_x, cam_y, cam_z, pitch, yaw);
-        
-
         const float W = GetSetting("valley_width");
         const float L = GetSetting("valley_length");
 		
@@ -230,8 +226,8 @@ public:
             cam_z += sin(pitch) * speed;
         }
         if (bwd) {
-            cam_x -= sin(yaw) * speed;
-            cam_y -= cos(yaw) * speed;
+            cam_x -= sin(yaw) * cos(pitch) * speed;
+            cam_y -= cos(yaw) * cos(pitch) * speed;
             cam_z -= sin(pitch) * speed;
         }
         if (left) {
@@ -262,18 +258,28 @@ public:
         if (cam_y < -max_clip) cam_y = -max_clip;
         if (cam_y > L + max_clip) cam_y = L + max_clip;
 
-		const float t_height = (GetTerrainHeight(cam_x, cam_y) + engine.near_plane_dist) * GetSetting("Vertical_Scale");
-		cam_z = std::max(t_height, cam_z);
-        const float w_height = engine.getWaterHeight(std::min(std::max(-W/2, cam_x), W/2),
-                                                   std::min(std::max(0.0f, cam_y), L));
-		cam_z = std::min(std::max(W,L) + w_height, cam_z);        
+        // Ground clearance depends on the grid, not the adaptive near plane.
+        // Do not cap altitude: a fitted top-down camera may already be higher
+        // than one domain width, and users must be able to zoom out from it.
+        const float t_height = GetTerrainHeight(cam_x, cam_y) * GetSetting("Vertical_Scale")
+            + engine.cameraGroundClearance();
+        cam_z = std::max(t_height, cam_z);
         
     }
 
     void update(float dt)
     {
+        if (g_width <= 0 || g_height <= 0) return;
+
+        // Start in free-camera mode at exactly the fitted Fixed view pose.
+        // Keep this free pose separate while Fixed view is active, so Return
+        // restores the user's last freely navigated camera position.
+        const bool cameraReset = gui_manager.getCameraReset(cam_x, cam_y, cam_z, pitch, yaw);
+        if (cameraReset)
+            engine.getFixedViewCamera(cam_x, cam_y, cam_z, yaw, pitch, g_width, g_height);
+
         const bool fixedView = gui_manager.isFixedView();
-        if (!fixedView) updateFreeCamera(dt);
+        if (!fixedView && !cameraReset) updateFreeCamera(dt);
         engine.moveCamera(cam_x, cam_y, cam_z, yaw, pitch, g_width, g_height, fixedView);
 
         if (!gui_manager.mapCursor(cursorPixel)) cursorPixel = {-1, -1};

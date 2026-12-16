@@ -387,8 +387,9 @@ SKYBOX_PS_INPUT SkyboxVertexShader( float3 pos : POSITION )
 {
     SKYBOX_PS_INPUT output;
 
-    output.pos = mul(skybox_mtx, pos).xyzz;   // set w=z
-    output.pos.w *= 1.0001f;  // prevent it colliding with the far clip plane
+    // z == w gives depth 1. The read-only LESS_EQUAL depth state draws
+    // the skybox only at the cleared background, never in front of the mesh.
+    output.pos = mul(skybox_mtx, pos).xyzz;
 
     output.tex = pos;
 

@@ -71,6 +71,8 @@ public:
 	// call following camera move or window resize
 	bool projectSeaLevel(double x, double y, float& px, float& py) const;
     void moveCamera(float cam_x, float cam_y, float cam_z, float yaw, float pitch, int vp_width, int vp_height, bool fixedView = false);
+    void getFixedViewCamera(float& x, float& y, float& z, float& yaw, float& pitch, int vw, int vh) const;
+    float cameraGroundClearance() const;
 
     // update the water
     void timestep();

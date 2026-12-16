@@ -1809,237 +1809,54 @@ float4 NorthBoundarySolid(VS_OUTPUT input) : SV_TARGET
 //	return float4(in_state_real.r, -in_state_real.g, in_state_real.b, txBottom.Load(int3(input.tex_idx.x, input.tex_idx.y, 0)).b); // SOON
 }
 
-// float SpongeFunction(float L, float x) {
-
-// 	return 0.5 + 0.5 * cos(PI * max(L - x, 0) / L);
-// }
-
-// #define MIN_DEPTH 0.0001
-
-// float4 WestBoundarySponge(VS_OUTPUT input) : SV_TARGET
-// {
-// 	const int3 idx = GetTexIdx(input);
-
-// 	const float d_here = max(MIN_DEPTH, westSeaLevel - txBottom.Load(idx).b);
-// 	float gamma = SpongeFunction(float(westBoundaryWidth) * dx, float(idx.x) * dx)
-// 				/ SpongeFunction(float(westBoundaryWidth) * dx, float(idx.x) * dx + sqrt(boundary_g * d_here) * boundary_dt);
-// 	const  float4 new_state = txState.Load(idx);
-
-// 	float w_out = gamma * (new_state.r - westSeaLevel) + westSeaLevel; // JEWON
-// 	float B_here = txBottom.Load(idx).b;
-// 	float h_out = w_out - B_here;
-
-// 	const float dry_eps = 0.001f;
-// 	if (h_out < dry_eps){
-// 		return float4(B_here, 0, 0, 0);
-// 	}
-
-// 	return float4 (w_out,
-// 				   gamma * new_state.g,
-// 				   gamma * new_state.b,
-// 				   gamma * new_state.a); // SOON
-// 	//return float4 (gamma * (new_state.r - westSeaLevel) + westSeaLevel, gamma * new_state.g, gamma * new_state.b, gamma * new_state.a);
-// }
-
-// float4 EastBoundarySponge(VS_OUTPUT input) : SV_TARGET
-// {
-// 	const int3 idx = GetTexIdx(input);
-
-// 	const float d_here = max(MIN_DEPTH, eastSeaLevel - txBottom.Load(idx).b);
-// 	float gamma = SpongeFunction(float(eastBoundaryWidth) * dx, float(boundary_nx - idx.x) * dx)
-// 				/ SpongeFunction(float(eastBoundaryWidth) * dx, float(boundary_nx - idx.x) * dx + sqrt(boundary_g * d_here) * boundary_dt);
-// 	const  float4 new_state = txState.Load(idx);
-
-// 	float w_out = gamma * (new_state.r - eastSeaLevel) + eastSeaLevel; // JEWON
-// 	float B_here = txBottom.Load(idx).b;
-// 	float h_out = w_out - B_here;
-
-// 	const float dry_eps = 0.001f;
-// 	if (h_out < dry_eps){
-// 		return float4(B_here, 0, 0, 0);
-// 	}
-
-// 	return float4 (w_out,
-// 				   gamma * new_state.g,
-// 				   gamma * new_state.b,
-// 				   gamma * new_state.a); // SOON
-// }
-
-// float4 SouthBoundarySponge(VS_OUTPUT input) : SV_TARGET
-// {
-// 	const int3 idx = GetTexIdx(input);
-
-// 	const float d_here = max(MIN_DEPTH, southSeaLevel - txBottom.Load(idx).b);
-// 	float gamma = SpongeFunction(float(southBoundaryWidth) * dy, float(idx.y) * dy)
-// 		/ SpongeFunction(float(southBoundaryWidth) * dy, float(idx.y) * dy + sqrt(boundary_g * d_here) * boundary_dt);
-// 	const  float4 new_state = txState.Load(idx);
-
-// 	float w_out = gamma * (new_state.r - southSeaLevel) + southSeaLevel; // JEWON
-// 	float B_here = txBottom.Load(idx).b;
-// 	float h_out = w_out - B_here;
-
-// 	const float dry_eps = 0.001f;
-// 	if (h_out < dry_eps){
-// 		return float4(B_here, 0, 0, 0);
-// 	}
-
-// 	return float4 (w_out,
-// 				   gamma * new_state.g,
-// 				   gamma * new_state.b,
-// 				   gamma * new_state.a); // SOON
-// }
-
-// float4 NorthBoundarySponge(VS_OUTPUT input) : SV_TARGET
-// {
-// 	const int3 idx = GetTexIdx(input);
-
-// 	const float d_here = max(MIN_DEPTH, northSeaLevel - txBottom.Load(idx).b);
-// 	float gamma = SpongeFunction(float(northBoundaryWidth) * dy, float(boundary_ny - idx.y) * dy)
-// 				/ SpongeFunction(float(northBoundaryWidth) * dy, float(boundary_ny - idx.y) * dy + sqrt(boundary_g * d_here) * boundary_dt);
-// 	const  float4 new_state = txState.Load(idx);
-
-// 	float w_out = gamma * (new_state.r - northSeaLevel) + northSeaLevel; // JEWON
-// 	float B_here = txBottom.Load(idx).b;
-// 	float h_out = w_out - B_here;
-
-// 	const float dry_eps = 0.001f;
-// 	if (h_out < dry_eps){
-// 		return float4(B_here, 0, 0, 0);
-// 	}
-
-// 	return float4 (w_out,
-// 				   gamma * new_state.g,
-// 				   gamma * new_state.b,
-// 				   gamma * new_state.a); // SOON
-// }
-
-//========================================
-// WEI & KIRBY SPONGE Layer (by JEWON)
-//========================================
-
+// Original cosine sponge with a wet-cell mask.
 #define MIN_DEPTH 0.001
-static const float SPONGE_C1 = 0.02f; // momentum
-static const float SPONGE_C2 = 0.001f; // viscous
-static const float SPONGE_C3 = 0.02f; // eta
+static const float SPONGE_REFERENCE_MIN_DEPTH = 0.0001f;
 
-float SpongeFunction(float L, float x) // L is Boundarywidth, x is length from edge
+float SpongeFunction(float L, float x)
 {
-    const float N = 2.0f;
-    return (exp(pow(max(L - x, 0.0f)/ L, N)) - 1.0f) / (exp(1.0f) - 1.0f);
+    return 0.5f + 0.5f * cos(PI * max(L - x, 0.0f) / L);
 }
 
-// direction: (-1,0)=WEST, (+1,0)=EAST, (0,-1)=SOUTH, (0,+1)=NORTH
-float DoSpongeFunction(int3 idx, int2 direction, int BoundaryWidth)
-{
-	const float coord = (direction.x != 0) ? float(idx.x) : float(idx.y); // idx(x, y, z)
-	const float dim = (direction.x != 0) ? float(boundary_nx) : float(boundary_ny);
-	const float cell_length = (direction.x != 0) ? dx : dy;
-
-	float cellnum_from_edge = (direction.x < 0 || direction.y < 0) ? coord : (dim - 1.0f - coord);
-
-	float x = (cellnum_from_edge - 0.5f) * cell_length;
-	float L = float(BoundaryWidth) * cell_length;
-
-    return SpongeFunction(L, x);
-}
-
-struct LocalSamples
-{
-    float4 here, west, east, south, north;
-    float BA_here, BA_west, BA_east, BA_south, BA_north;
-    float h_here, h_west, h_east, h_south, h_north;
-    float wet_here, wet_west, wet_east, wet_south, wet_north;
-};
-
-LocalSamples load_local(int3 idx, int2 dir)
-{
-    LocalSamples state;
-
-    int3 westIdx = idx + int3(-1,0,0), eastIdx = idx + int3(1,0,0);
-    int3 southIdx = idx + int3(0,-1,0), northIdx = idx + int3(0,1,0);
-    if (dir.x < 0) westIdx.x = max(westIdx.x,2);
-    if (dir.x > 0) eastIdx.x = min(eastIdx.x,boundary_nx-3);
-    if (dir.y < 0) southIdx.y = max(southIdx.y,2);
-    if (dir.y > 0) northIdx.y = min(northIdx.y,boundary_ny-3);
-
-    // state = {w, hu, hv, hc} = {r, g, b, a} (cell average)
-    state.here  = txState.Load(idx);
-    state.west  = txState.Load(westIdx);
-    state.east  = txState.Load(eastIdx);
-    state.south = txState.Load(southIdx);
-    state.north = txState.Load(northIdx);
-
-    // B = {BY, BX, BA} = {r, g, b}
-    state.BA_here  = txBottom.Load(idx).b;
-    state.BA_west  = txBottom.Load(westIdx).b;
-    state.BA_east  = txBottom.Load(eastIdx).b;
-    state.BA_south = txBottom.Load(southIdx).b;
-    state.BA_north = txBottom.Load(northIdx).b;
-
-    // h = w - BA
-    state.h_here  = state.here.r - state.BA_here;
-    state.h_west  = state.west.r - state.BA_west;
-    state.h_east  = state.east.r - state.BA_east;
-    state.h_south = state.south.r - state.BA_south;
-    state.h_north = state.north.r - state.BA_north;
-
-    // wet mask
-    state.wet_here  = step(MIN_DEPTH, state.h_here); // dry = 0, wet = 1
-    state.wet_west  = step(MIN_DEPTH, state.h_west);
-    state.wet_east  = step(MIN_DEPTH, state.h_east);
-    state.wet_south = step(MIN_DEPTH, state.h_south);
-    state.wet_north = step(MIN_DEPTH, state.h_north);
-
-    return state;
-}
-
-float2 laplacian_huhv(const LocalSamples state)
-{
-    float inv_dx2 = 1.0f / (dx * dx);
-    float inv_dy2 = 1.0f / (dy * dy);
-
-    float hu_xx = (state.west.g  - 2.0f * state.here.g + state.east.g)  * inv_dx2;
-    float hu_yy = (state.south.g  - 2.0f * state.here.g + state.north.g) * inv_dy2;
-
-    float hv_xx = (state.west.b  - 2.0f * state.here.b + state.east.b)  * inv_dx2;
-    float hv_yy = (state.south.b  - 2.0f * state.here.b + state.north.b) * inv_dy2;
-
-    return float2(hu_xx + hu_yy, hv_xx + hv_yy);
-}
-
-// Sponge coefficient
 float4 SpongeCoef(int3 idx, int2 dir, int BoundaryWidth, float seaLevel)
 {
-    // Both sponge ghost layers use the updated physical edge, including at corners.
+    // Keep the existing two-layer ghost-cell extrapolation, including corners.
     idx.xy = clamp(idx.xy, int2(2,2), int2(boundary_nx-3,boundary_ny-3));
-    float4 new_state = txState.Load(idx);
-    if (BoundaryWidth > 0) {
-        LocalSamples state = load_local(idx,dir);
+    const float4 new_state = txState.Load(idx);
 
-        float f = DoSpongeFunction(idx, dir, BoundaryWidth);
+    if (BoundaryWidth <= 0)
+        return new_state;
 
-        float ds = (dir.x != 0) ? dx : dy;
-        float L = float(BoundaryWidth) * ds;
-        float c = sqrt(boundary_g * max(state.h_here, MIN_DEPTH));
-        float tau = max(L / c, 1e-6f);
+    const float B_here = txBottom.Load(idx).b;
+    const float h_here = new_state.r - B_here;
+    const float wet_here = step(MIN_DEPTH, h_here);
 
-        float C1 = saturate((boundary_dt / tau) * SPONGE_C1);
-        float C2 = saturate((boundary_dt / tau) * SPONGE_C2);
-        float C3 = saturate((boundary_dt / tau) * SPONGE_C3);
+    // Do not relax an already dry cell toward sea level.
+    if (wet_here == 0.0f)
+        return new_state;
 
-        // C1: Momentum
-        new_state.g -= C1 * f * state.here.g * state.wet_here;
-        new_state.b -= C1 * f * state.here.b * state.wet_here;
+    // Preserve the original cosine sponge's distance and reference depth.
+    const float ds = (dir.x != 0) ? dx : dy;
+    const float coord = (dir.x != 0) ? float(idx.x) : float(idx.y);
+    const float dim = (dir.x != 0) ? float(boundary_nx) : float(boundary_ny);
+    const float x = ((dir.x < 0 || dir.y < 0) ? coord : (dim - coord)) * ds;
+    const float L = float(BoundaryWidth) * ds;
+    const float d_here = max(SPONGE_REFERENCE_MIN_DEPTH, seaLevel - B_here);
+    const float c = sqrt(boundary_g * d_here);
 
-        // C2: viscosity
-        float2 lap = laplacian_huhv(state);
-        new_state.g += C2 * f * lap.x * state.wet_here;
-        new_state.b += C2 * f * lap.y * state.wet_here;
+    const float denom = SpongeFunction(L, x + c * boundary_dt);
+    const float gamma = (denom > 0.0f) ? saturate(SpongeFunction(L, x) / denom) : 1.0f;
 
-        // C3: eta
-        new_state.r += C3 * f * (seaLevel - state.here.r) * state.wet_here;
-    }
-    return new_state;
+    // The original output-depth check prevents negative/shallow water depths.
+    if (gamma >= 1.0f)
+        return new_state;
+
+    const float w_out = gamma * (new_state.r - seaLevel) + seaLevel;
+    const float h_out = w_out - B_here;
+    if (h_out < MIN_DEPTH)
+        return float4(B_here, 0.0f, 0.0f, 0.0f);
+
+    return float4(w_out, gamma * new_state.g, gamma * new_state.b, gamma * new_state.a);
 }
 
 float4 WestBoundarySponge(VS_OUTPUT input) : SV_TARGET

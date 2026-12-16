@@ -2711,7 +2711,7 @@ float lerp_coef(float x0, float x, float x1)
 
 void timeSeriesHelper(float & temp_eta, float & temp_hu, float & temp_hv, float total_time, std::vector<std::vector<float>> & data_v, int & iter) {
 
-	const int TIME = 0, ETA = 1, HU = 2, HV = 3,
+	const int TIME = 0, ETA = 1, HU = 2, HV = 3;
 	temp_eta = 0; temp_hu = 0; temp_hv = 0;
 
 	int num_of_time_steps = data_v.size();
@@ -3980,6 +3980,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			*p++ = w;  // w
 			*p++ = hu;  // hu
 			*p++ = hv;  // hv
+            *p++ = 0.0f; // won
 		}
 	}
     // Apply the sum once before extending the physical cells into ghost layers.
@@ -5020,9 +5021,6 @@ void ShallowWaterEngine::fillConstantBuffers()
 
 	cb.isGridOn  = GetIntSetting("Grid");
 
-	cb.is_dissipation_threshold_on  = GetIntSetting("Dissipation Intensity");
-	cb.dissipation_threshold  = GetSetting("Dissipation Threshold");
-
 	cb.terrain_tex_scale = XMFLOAT2(W / (nx-1) / terrain_tex_width, L / (ny-1) / terrain_tex_length);
     cb.world_to_grass_tex_x = 1.0f / terrain_tex_width;
     cb.world_to_grass_tex_y = 1.0f / terrain_tex_length;
@@ -5209,8 +5207,6 @@ void ShallowWaterEngine::fillConstantBuffers()
 	sb.friction = GetSetting("friction");
 	sb.isManning= initSetting.isManning;
 	sb.seaLevel= initSetting.stillWaterElevation;
-	sb.dissipation_threshold  = GetSetting("Dissipation Threshold");
-	sb.whiteWaterDecayRate = 1.0f / (1 + 2 * GetSetting("Whitewater Decay"));
 
 	sb.alpha = -0.39; // SOON
 	sb.alpha1 = -0.39 + 1.0f / 3; // SOON
@@ -5670,13 +5666,6 @@ void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt
 		cb.disp_A = -strength;
 		cb.disp_B = 1.5f * strength;
 		cb.disp_C = 0;
-		cb.disp_D = 0;
-		break;
-
-	case LM_ADD_SCALAR: // SOON
-		cb.disp_A = 0;
-		cb.disp_B = 0;
-		cb.disp_C = strength;
 		cb.disp_D = 0;
 		break;
 

@@ -99,5 +99,5 @@ float4 LeftMousePixelShader(VS_OUTPUT input) : SV_TARGET
     float new_hu = new_h * old_u;
     float new_hv = new_h * old_v;
 
-	return float4(new_w, new_hu, new_hv); // SOON
+	return float4(new_w, new_hu, new_hv, 0.0f);
 }

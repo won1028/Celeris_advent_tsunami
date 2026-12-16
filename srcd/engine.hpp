@@ -20,7 +20,7 @@
  *   Copyright (C) 2012, Stephen Thompson.
  *
  *   This file is part of Celeris software. Celeris is an interactive
- *	 Boussinesq-type, coastal wave solver and visualizer. 
+ *	 Boussinesq-type, coastal wave solver and visualizer.
  *
  *   Celeris is free software: you can redistribute it
  *   and/or modify it under the terms of the GNU General Public
@@ -68,7 +68,7 @@ public:
 	void dumpInundationToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex); // writes inundation to file.
     void dumpMaxWaveToFile(); // jewon
 
-	// call following camera move or window resize  
+	// call following camera move or window resize
 	bool projectSeaLevel(double x, double y, float& px, float& py) const;
     void moveCamera(float cam_x, float cam_y, float cam_z, float yaw, float pitch, int vp_width, int vp_height, bool fixedView = false);
 
@@ -84,7 +84,7 @@ public:
     void resetTimestep(float dt, float elapsed_time);
 
     float getTotalTime() const { return total_time; }
-    
+
     // render a frame to the given render target
     void render(ID3D11RenderTargetView *rtv);
 
@@ -99,25 +99,25 @@ public:
 
 	void createBoundaryShaders();
 	void createBoundaryShadersInit();
-    
-    
+
+
 private:
     void createShadersAndInputLayout();
-	
+
     void createMeshBuffers();
     void createSimBuffers();
 	void addSolitaryWave();
 
-	void westUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time); // SOON
-	void eastUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time); // SOON
-	void southUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time); // SOON
-	void northUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float & temp_hc, float total_time); // SOON
+	void westUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time);
+	void eastUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time);
+	void southUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time);
+	void northUniformTimeSeries(float & temp_eta, float & temp_hu, float & temp_hv, float total_time);
 
 	void westIrregularBoundary();
 	void eastIrregularBoundary();
 	void southIrregularBoundary();
 	void northIrregularBoundary();
-    
+
     void createTerrainTexture();
     void fillTerrainTexture();
     void fillTerrainTextureLite();
@@ -144,7 +144,7 @@ private:
 	void loadColormap(int shading);
 	void loadTerrainShading(int shading);
 	void loadTerrainGrid(int shading);
-	
+
     void loadSkybox(int skybox_type);
 
     void setupMousePicking();
@@ -154,7 +154,7 @@ private:
 	int  st_getCountOfMatrices(int n);
 
 	void setMinMaxSetting();
-  
+
 private:
     ID3D11Device *device;
     ID3D11DeviceContext *context;
@@ -173,7 +173,7 @@ private:
 
     // input layouts
     Coercri::ComPtrWrapper<ID3D11InputLayout> m_psInputLayout, m_psSimInputLayout;
-    
+
     // vertex and index buffers (for the triangle meshes).
     // can be used for both terrain & water.
     Coercri::ComPtrWrapper<ID3D11Buffer> m_psMeshVertexBuffer;
@@ -198,7 +198,7 @@ private:
 										 m_psBoundaryConstantBuffer, m_psTimeIntegrationConstantBuffer,
 										 m_psIrregularWavesDataConstantBuffer, m_psIrregularWavesColumnRowConstBuffer,
 										 m_psSolitaryWaveConstantBuffer;
-    
+
     // textures:
     //  -- terrain (contains B, dB/dx, dB/dy)
     //  -- bottom (contains BY, BX, BA; used for simulation)
@@ -215,7 +215,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11Texture2D>        m_psApmTexture; // jewon txt
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psApmTextureView; // jewon txt
     Coercri::ComPtrWrapper<ID3D11RenderTargetView>   m_psApmRenderTargetView; // jewon txt
-	
+
 
     // simulation textures:
     // [sim_idx] = state   0 or 1
@@ -224,7 +224,7 @@ private:
     // [3] = V
     // [4] = XFLUX_advective
     // [5] = YFLUX_advective
-	// [6] = normals 
+	// [6] = normals
 	// [7] = SCALAR // SOON
 	// [8] = old_gradients
 	// [9] = old_old_gradients
@@ -246,11 +246,11 @@ private:
 #define CURRENT_STATE 21 // SOON
 #define TEMPT_STATE 20 // jewon
 #define TEMPT_PREV 22 // jewon
-	
+
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psSimTexture[NUM_OF_TEXTURES], m_psGetStatsTexture;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psSimTextureView[NUM_OF_TEXTURES];
     Coercri::ComPtrWrapper<ID3D11RenderTargetView> m_psSimRenderTargetView[NUM_OF_TEXTURES], m_psGetStatsRenderTargetView;
-	
+
 	int sim_idx;
 	bool bootstrap_needed;
 	bool firstTimeStep;
@@ -316,7 +316,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11PixelShader> m_psSkyboxPixelShader;
     Coercri::ComPtrWrapper<ID3D11InputLayout> m_psSkyboxInputLayout;
     Coercri::ComPtrWrapper<ID3D11Buffer> m_psSkyboxVertexBuffer;
-    
+
     // depth buffer stuff
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psDepthStencil;
     Coercri::ComPtrWrapper<ID3D11DepthStencilView> m_psDepthStencilView;
@@ -326,7 +326,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11VertexShader> m_psLeftMouseVertexShader;
     Coercri::ComPtrWrapper<ID3D11PixelShader> m_psLeftMousePixelShader;
     Coercri::ComPtrWrapper<ID3D11InputLayout> m_psLeftMouseInputLayout;
-    
+
     // current timestep
     float current_timestep;
 	float old_timestep;
@@ -342,7 +342,7 @@ private:
     int vp_width, vp_height;
     float pitch, yaw, camera_x, camera_y, camera_z;
     float xpersp, ypersp;  // perspective coefficients.
-	
+
 public:
 	float near_plane_dist, far_plane_dist;
 };

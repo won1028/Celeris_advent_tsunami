@@ -158,10 +158,10 @@ cbuffer BoundaryConstBuffer : register( b0 )
     int reflect_x, reflect_y;
 	int northBoundaryWidth, eastBoundaryWidth, westBoundaryWidth, southBoundaryWidth;
 	float northSeaLevel, eastSeaLevel, westSeaLevel, southSeaLevel;
-	float eastAmplitude_or_eta, eastPeriod_or_hu, eastTheta_or_hv, eastPhase_or_hc; // SOON
-	float westAmplitude_or_eta, westPeriod_or_hu, westTheta_or_hv, westPhase_or_hc; // SOON
-	float northAmplitude_or_eta, northPeriod_or_hu, northTheta_or_hv, northPhase_or_hc; // SOON
-	float southAmplitude_or_eta, southPeriod_or_hu, southTheta_or_hv, southPhase_or_hc; // SOON
+	float eastAmplitude_or_eta, eastPeriod_or_hu, eastTheta_or_hv;
+	float westAmplitude_or_eta, westPeriod_or_hu, westTheta_or_hv;
+	float northAmplitude_or_eta, northPeriod_or_hu, northTheta_or_hv;
+	float southAmplitude_or_eta, southPeriod_or_hu, southTheta_or_hv;
     int solid_wall_flag;
     int inflow_x_min, inflow_x_max;
     float sea_level, inflow_height, inflow_speed;
@@ -290,7 +290,6 @@ struct PASS_1_OUTPUT {
     float4 h  : SV_TARGET0;    // {hN, hE, hS, hW}
     float4 u  : SV_TARGET1;    // {uN, uE, uS, uW}
     float4 v  : SV_TARGET2;    // {vN, vE, vS, vW}
-	float4 c  : SV_TARGET3;    // {cN, cE, cS, cW}
     float4 n  : SV_TARGET4;    // {nX, nY, nZ, unused}
 	float4 aux: SV_TARGET5;    // (maxFlowDepth, unused, breaking, unused)
 	float4 dxdynew : SV_TARGET6;    // (dxnew, dy_new, hbar_x, hbar_y)
@@ -505,47 +504,29 @@ void CalcUV2(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
 	if (h.r > sqrt(sqrt(epsilon))) {
 		u.r = hu.r / h.r;
 		v.r = hv.r / h.r;
-		cc.r = hc.r / h.r;
 	}
 	else {
 		u.r = 0;
 		v.r = 0;
-		cc.r = 0;
 	}
 
 	if (h.g > sqrt(sqrt(epsilon))) {
 		u.g = hu.g / h.g;
 		v.g = hv.g / h.g;
-		cc.g = hc.g / h.g;
 	}
 	else {
 		u.g = 0;
 		v.g = 0;
-		cc.g = 0;
 	}
 
 	if (h.b > sqrt(sqrt(epsilon))) {
 		u.b = hu.b / h.b;
 		v.b = hv.b / h.b;
-		cc.b = hc.b / h.b;
 	}
 	else {
 		u.b = 0;
 		v.b = 0;
-		cc.b = 0;
 	}
-
-	if (h.a > sqrt(sqrt(epsilon))) {
-		u.a = hu.a / h.a;
-		v.a = hv.a / h.a;
-		cc.a = hc.a / h.a;
-	}
-	else {
-		u.a = 0;
-		v.a = 0;
-		cc.a = 0;
-	}
-//	v = 0;
 }
 
 float CalcUV_Scalar(float h, float hu, float hv, out float u, out float v)
@@ -1427,14 +1408,12 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 				- in_state_here.b * friction_ // friction
 				//- coriolis * in_state_here.g // coriolis
 				,
-			hc_by_dx_dx + hc_by_dy_dy + 2.0f * hc_by_dx_dy); // SOON
-
+			0.0f);
 
 	// float4 source_term = float4(0,
 	// 		- killerX * key * g_over_dx * hx * (B_here.g - BX_west) - in_state_here.g * friction_,
 	// 		- killerY * key * g_over_dy * hy * (B_here.r - BY_south) - in_state_here.b * friction_,
 	// 		hc_by_dx_dx + hc_by_dy_dy + 2.0f * hc_by_dx_dy); // SOON
-
 
 	// jewon spherical coordinates
 	const float4 d_by_dt =
@@ -1595,9 +1574,9 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 	PASS_3_OUTPUT output = (PASS_3_OUTPUT)0;
 	float4 result1;
-	result1 = float4(wOut, huOut, hvOut, 0.0f); //tempt); // SOON
+	result1 = float4(wOut, huOut, hvOut, 0.0f);
 	output.newState = result1;
-	float4 result2 = float4(d_by_dt.r, d_by_dt.g, d_by_dt.b, d_by_dt.a); // SOON
+	float4 result2 = float4(d_by_dt.r, d_by_dt.g, d_by_dt.b, 0.0f);
 	output.dU_by_dt = result2;
 	float4 result3 = float4(F_star, G_star, 0, time_now);
 	//float4 result3 = float4(in_state_up_right.g,in_state_down_right.g,in_state_up_left.g,-1+eta_down_left);
@@ -1798,7 +1777,7 @@ float4 WestBoundarySolid(VS_OUTPUT input) : SV_TARGET
 {
 	// mirror on real input
 	const  float4 in_state_real = txState.Load(int3(4 - input.tex_idx.x, input.tex_idx.y, 0)).rgba;
-	return float4(in_state_real.r , -in_state_real.g, in_state_real.b, in_state_real.a); // SOON
+	return float4(in_state_real.r , -in_state_real.g, in_state_real.b, 0);
 //	return float4(in_state_real.r, -in_state_real.g, in_state_real.b, txBottom.Load(int3(input.tex_idx.x,input.tex_idx.y,0)).b); // SOON
 	//return float4(0, 0, 0, 0);
 }
@@ -1806,14 +1785,14 @@ float4 SouthBoundarySolid(VS_OUTPUT input) : SV_TARGET
 {
 	// mirror on real input
 	const  float4 in_state_real = txState.Load(int3(input.tex_idx.x, 4 - input.tex_idx.y, 0)).rgba;
-	return float4(in_state_real.r, in_state_real.g, -in_state_real.b, in_state_real.a); // SOON
+	return float4(in_state_real.r, in_state_real.g, -in_state_real.b, 0);
 //return float4(in_state_real.r, -in_state_real.g, in_state_real.b, txBottom.Load(int3(input.tex_idx.x, input.tex_idx.y, 0)).b); // SOON
 }
 float4 EastBoundarySolid(VS_OUTPUT input) : SV_TARGET
 {
 	// mirror on real input
 	const  float4 in_state_real = txState.Load(int3(reflect_x - input.tex_idx.x,input.tex_idx.y,0)).rgba;
-	return float4(in_state_real.r, -in_state_real.g, in_state_real.b, in_state_real.a); // SOON
+	return float4(in_state_real.r, -in_state_real.g, in_state_real.b, 0);
 //	return float4(in_state_real.r, -in_state_real.g, in_state_real.b, txBottom.Load(int3(input.tex_idx.x, input.tex_idx.y, 0)).b); // SOON
 }
 
@@ -1821,7 +1800,7 @@ float4 NorthBoundarySolid(VS_OUTPUT input) : SV_TARGET
 {
 	// mirror on real input
 	const  float4 in_state_real = txState.Load(int3(input.tex_idx.x,reflect_y - input.tex_idx.y,0)).rgba;
-	return float4(in_state_real.r, in_state_real.g, -in_state_real.b, in_state_real.a); // SOON
+	return float4(in_state_real.r, in_state_real.g, -in_state_real.b, 0);
 //	return float4(in_state_real.r, -in_state_real.g, in_state_real.b, txBottom.Load(int3(input.tex_idx.x, input.tex_idx.y, 0)).b); // SOON
 }
 

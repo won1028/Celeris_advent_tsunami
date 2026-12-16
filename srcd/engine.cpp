@@ -1620,10 +1620,10 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView * normal_tex = m_psSimTextureView[6].get();     // {nX, nY, nZ, unused}
 	ID3D11ShaderResourceView * auxiliary1_tex = m_psAuxiliary1TextureView.get();
 	ID3D11ShaderResourceView * auxiliary2_tex = m_psAuxiliary2TextureView.get();
-	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[16].get(); // SOON
-	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[17].get(); // SOON
-	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[18].get(); // SOON
-	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[19].get(); // SOON
+	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[15].get();
+	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[16].get();
+	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[17].get();
+	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[18].get();
 
 	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[1 - sim_idx].get();
 	ID3D11RenderTargetView * old_state_or_h_target = m_psSimRenderTargetView[sim_idx].get();
@@ -1643,10 +1643,10 @@ void ShallowWaterEngine::timestep()
     ID3D11RenderTargetView * normal_target = m_psSimRenderTargetView[6].get();
 	ID3D11RenderTargetView * auxiliary1_target = m_psAuxiliary1RenderTargetView.get();
 	ID3D11RenderTargetView * auxiliary2_target = m_psAuxiliary2RenderTargetView.get();
-	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[16].get(); // SOON
-	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[17].get(); // SOON
-	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[18].get(); // SOON
-	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[19].get(); // SOON
+	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[15].get();
+	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[16].get();
+	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[17].get();
+	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[18].get();
 
     // Common Settings
 
@@ -1689,7 +1689,7 @@ void ShallowWaterEngine::timestep()
 		// context->CopyResource(m_psSimTexture[16].get(),
 		// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
 		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
-		context->ClearRenderTargetView(m_psSimRenderTargetView[16].get(), clear0);
+		context->ClearRenderTargetView(m_psSimRenderTargetView[15].get(), clear0);
 
         vert_buf = m_psSimVertexBuffer11.get();
         context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -1724,8 +1724,8 @@ void ShallowWaterEngine::timestep()
 	const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
 	context->ClearRenderTargetView(m_psSimRenderTargetView[4].get(), clear0);
 	context->ClearRenderTargetView(m_psSimRenderTargetView[5].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[16].get(), clear0);
 	context->ClearRenderTargetView(m_psSimRenderTargetView[17].get(), clear0);
-	context->ClearRenderTargetView(m_psSimRenderTargetView[18].get(), clear0);
 
     vert_buf = m_psSimVertexBuffer10.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -1749,7 +1749,7 @@ void ShallowWaterEngine::timestep()
 	// write: dtx, dty
 
 	// context->CopyResource(m_psSimTexture[19].get(),	st_psTriDigTexture_D1x[0].get());
-	context->ClearRenderTargetView(m_psSimRenderTargetView[19].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[18].get(), clear0);
 
 	vert_buf = m_psSimVertexBuffer10.get();
 	context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -2243,7 +2243,7 @@ void ShallowWaterEngine::timestep()
     context->PSSetConstantBuffers(0, 1, &cst_buf);
 	// context->CopyResource(m_psSimTexture[16].get(),
 	// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
-	context->ClearRenderTargetView(m_psSimRenderTargetView[16].get(), clear0); // jewon boussinesq
+	context->ClearRenderTargetView(m_psSimRenderTargetView[15].get(), clear0); // jewon boussinesq
 
     vert_buf = m_psSimVertexBuffer11.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -4295,14 +4295,14 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 
     sim_idx = 0;
 	myDelay = 0;
-	old_index = 8; // SOON
-	old_old_index = 9; // SOON
-	scratch_index = 10; // SOON
-	predicted_index = 11; // SOON
-	F_G_star_old_index = 12; // SOON
-	F_G_star_old_old_index = 13; // SOON
-	F_G_star_scratch_index = 14; // SOON
-	F_G_star_predicted_index = 15; // SOON
+	old_index = 7;
+	old_old_index = 8;
+	scratch_index = 9;
+	predicted_index = 10;
+	F_G_star_old_index = 11;
+	F_G_star_old_old_index = 12;
+	F_G_star_scratch_index = 13;
+	F_G_star_predicted_index = 14;
     bootstrap_needed = true;
 	firstTimeStep = true;
 	secondTimeStep = false;

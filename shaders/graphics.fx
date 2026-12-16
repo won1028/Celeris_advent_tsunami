@@ -235,6 +235,14 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
 }
 
 
+// The grid bitmap provides line coverage, not the final line color.
+float3 ApplyGridOverlay(float3 base_colour, float2 tex_coord)
+{
+    const float grid_mask = saturate(1.0f - txGrid.Sample(samLinear, tex_coord).r);
+    const float3 grid_colour = float3(0.5f, 0.5f, 0.5f);
+    return lerp(base_colour, grid_colour, grid_mask);
+}
+
 // Pixel Shader for Terrain
 
 float4 TerrainPixelShader( TERRAIN_PS_INPUT input ) : SV_Target
@@ -260,7 +268,7 @@ float4 TerrainPixelShader( TERRAIN_PS_INPUT input ) : SV_Target
 	}
 
 	if(isGridOn){
-		tex_colour += (1-txGrid.Sample( samLinear, input.tex_coord ).rgb);
+		tex_colour = ApplyGridOverlay(tex_colour, input.tex_coord);
 	}
 
     return float4(tex_colour, 1);
@@ -367,7 +375,7 @@ float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 		surface = txColormap.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;
     }
     if (isGridOn)
-        surface += 1 - txGrid.Sample(samLinear, input.tex_coord).rgb;
+        surface = ApplyGridOverlay(surface, input.tex_coord);
     if (is_dissipation_threshold_on)
         surface += input.auxiliary.a;
     return float4(surface, 1);

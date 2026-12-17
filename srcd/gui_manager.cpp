@@ -36,6 +36,7 @@
 
 #define NOMINMAX
 #include "gui_manager.hpp"
+#include "startup_progress.hpp"
 #include "engine.hpp"
 #include "settings.hpp"
 #include <algorithm>
@@ -595,6 +596,9 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
         else placingGauge = false;
         if (ImGui::BeginTabItem("Output")) {
             ImGui::TextWrapped("Log path: %s", initSetting.logPath.c_str());
+            const auto startupTiming = StartupProgress::reportPath();
+            if (!startupTiming.empty())
+                ImGui::TextWrapped("Startup timing: %s", startupTiming.c_str());
             if (ImGui::Button("Save bathymetry")) initSetting.saveBathymetry = true;
             if (ImGui::Button("Save inundation")) initSetting.saveInundation = true;
             ImGui::EndTabItem();

@@ -39,6 +39,7 @@
 #include "settings.hpp"
 #include "toml_case.hpp"
 #include "terrain_heightfield.hpp"
+#include "startup_progress.hpp"
 
 #include "coercri/dx11/gfx/dx11_gfx_driver.hpp"
 #include "coercri/dx11/gfx/dx11_window.hpp"
@@ -345,7 +346,7 @@ void update_geo_gauges_to_grid_indices() // jewon log
         return;
     }
 	if (!TerrainGeo()) {
-		MessageBox(0, "Gauge lon/lat logging requires bathymetry geo header ([minlon],[dlon],[nlon],[minlat],[dlat],[nlat]).", "Error!", MB_OK);
+		MessageBox(0, "Gauge lon/lat logging requires bathymetry geo header ([minlon],[dlon],[nlon],[minlat],[dlat],[nlat]).", "Error!", MB_OK | (StartupProgress::active() ? MB_TOPMOST : 0));
 		return;
 	}
 
@@ -388,6 +389,8 @@ void update_geo_gauges_to_grid_indices() // jewon log
 
 int real_main()
 {
+    StartupProgress::begin();
+    StartupProgress::Stage setup("Initializing Direct3D 11...");
     // Setup Direct3D
 
 #ifdef _DEBUG
@@ -404,6 +407,7 @@ int real_main()
     boost::shared_ptr<Coercri::Timer> timer(new Coercri::GenericTimer);
 #include "coercri/timer/generic_timer.hpp"
 
+    setup.next("Creating simulation window and GUI...");
     // set up the gui
     std::auto_ptr<MyListener> listener;
     boost::shared_ptr<Coercri::DX11Window> window = 
@@ -411,10 +415,12 @@ int real_main()
             gfx_driver->createWindow(g_width + GUI_WIDTH, g_height, true, false, initSetting.project_name + " - Celeris AdventC (Korea Univ.)"));
     GuiManager gui_manager(window->getSwapChain(), gfx_driver->getDevice(), gfx_driver->getDeviceContext(), GUI_WIDTH);
 	
+    setup.finish();
     // Create the ShallowWaterEngine
     boost::scoped_ptr<ShallowWaterEngine> engine(
         new ShallowWaterEngine(gfx_driver->getDevice(), gfx_driver->getDeviceContext()));
 
+    setup.next("Setting up camera and viewport...");
     listener.reset(new MyListener(*engine, gui_manager, *window));
     window->addWindowListener(listener.get());
 	
@@ -422,8 +428,10 @@ int real_main()
 		listener->maximizeWindow();
 	}
 
+    setup.next("Resolving gauge locations...");
 	update_geo_gauges_to_grid_indices(); // jewon log
-	
+    setup.finish();
+
     unsigned int last_draw = timer->getMsec();
     bool panelAttached = gui_manager.isPanelAttached();
     
@@ -459,7 +467,10 @@ int real_main()
 		g_reset_type = R_NONE;
 
 		float elapsed_time = 0;
-        engine->resetTimestep(0.001f,elapsed_time);
+        {
+            StartupProgress::Stage initialStep("Initializing timestep and GPU statistics...");
+            engine->resetTimestep(0.001f,elapsed_time);
+        }
         int timestep_count = 0;
         unsigned int timer_at_zero_timesteps = timer->getMsec();
 		
@@ -495,6 +506,7 @@ int real_main()
 			
             
             if (do_render) {
+                StartupProgress::Stage frame("Preparing initial camera and viewport...");
 
                 last_draw = time_now;
 
@@ -506,6 +518,7 @@ int real_main()
                 }
                 // do update
                 listener->update(float(time_since_last) / 1000.0f);
+                frame.next("Computing first frame (initial solver steps)...");
 				if (!gui_manager.isPause()){
 					// do timestep
 					const int timesteps_per_frame = GetIntSetting("timesteps_per_frame");
@@ -524,6 +537,7 @@ int real_main()
 					}
 				}
 				engine->afterTimestep();
+                frame.next("Rendering and presenting the first frame...");
 
                 // clear the screen
                 const float rgba[] = { 0, 0, 0, 1 };
@@ -537,6 +551,9 @@ int real_main()
                     throw std::runtime_error("Could not present the simulation frame.");
 
                 window->cancelInvalidRegion();
+                frame.finish();
+                if (StartupProgress::active())
+                    StartupProgress::finish(initSetting.initCMLName, true);
             
             } else {
                 const int time_to_next_frame = int(last_draw + frame_time - time_now);
@@ -551,6 +568,8 @@ int real_main()
 
 bool readInputCML();
 bool browseInputCML(){
+    // File chooser time is user input, not model initialization.
+    if (StartupProgress::active()) StartupProgress::finish(initSetting.initCMLName, false);
 
 	OPENFILENAME ofn;       // common dialog box structure
 	char szFile[260];       // buffer for file name
@@ -607,11 +626,14 @@ static void setInitialCamera()
 
 bool readInputCML()
 {
+    StartupProgress::begin();
+    StartupProgress::Stage reading("Reading graphics settings...");
 	if(readGraphicsInput())
 	{
 		return 1;
 	}
 
+    reading.next("Reading case configuration and station/fault inputs...");
     const auto dot = initSetting.initCMLName.find_last_of('.');
     if (dot != std::string::npos && !_stricmp(initSetting.initCMLName.c_str()+dot, ".toml")) {
         try {
@@ -619,6 +641,7 @@ bool readInputCML()
             setInitialCamera();
             return false;
         } catch (const std::exception& e) {
+            StartupProgress::finish(initSetting.initCMLName, false);
             MessageBoxA(nullptr, e.what(), "TOML case input error", MB_ICONERROR);
             return true;
         }
@@ -634,6 +657,7 @@ bool readInputCML()
 		if(root == NULL)
 		{
 			doc.Clear();
+            StartupProgress::finish(initSetting.initCMLName, false);
 			MessageBox(0, "Invalid CML input file!", "Error!", MB_OK);
 			return browseInputCML();
 		}
@@ -1200,6 +1224,7 @@ bool readInputCML()
 	else
 	{
 		//MessageBox(0, doc.ErrorDesc(), "CML input file not found!", MB_OK);
+        StartupProgress::finish(initSetting.initCMLName, false);
 		MessageBox(0, doc.ErrorDesc(), "CML input error!", MB_OK);
 		return browseInputCML();
 	}
@@ -1377,6 +1402,7 @@ bool readGraphicsInput()
 		if(root == NULL)
 		{	
 			doc.Clear();
+            StartupProgress::finish(initSetting.initCMLName, false);
 			MessageBox(0, "Invalid graphics.init file!", "Error!", MB_OK);
 			return 1;
 		}
@@ -1386,7 +1412,9 @@ bool readGraphicsInput()
 		initSetting.graphics.terrainTexture.autoColormap = true;
 		return 0;
 	}else{
+        StartupProgress::finish(initSetting.initCMLName, false);
 		MessageBox(0, doc.ErrorDesc(), "Error!", MB_OK);
+        return true;
 	}
 }
 
@@ -1414,10 +1442,14 @@ int main()
 {
 
     try {
-        return real_main();
+        const int result = real_main();
+        if (StartupProgress::active()) StartupProgress::finish(initSetting.initCMLName, false);
+        return result;
     } catch (std::exception &e) {
+        StartupProgress::finish(initSetting.initCMLName, false);
         MessageBox(0, e.what(), "Error", MB_ICONEXCLAMATION | MB_OK);
     } catch (...) {
+        StartupProgress::finish(initSetting.initCMLName, false);
         MessageBox(0, "Unknown exception", "Error", MB_ICONEXCLAMATION | MB_OK);
     }
 
@@ -1426,14 +1458,17 @@ int main()
 
 int CALLBACK WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 {
-	int result;
-	result = initializeSetting();
-	if (!result){
-		return main();
-	}
-	else
-	{
-		return 1;
-	}
+    try {
+        const int result = initializeSetting();
+        if (!result) return main();
+        StartupProgress::finish(initSetting.initCMLName, false);
+    } catch (const std::exception& e) {
+        StartupProgress::finish(initSetting.initCMLName, false);
+        MessageBoxA(nullptr, e.what(), "Initialization error", MB_ICONEXCLAMATION | MB_OK);
+    } catch (...) {
+        StartupProgress::finish(initSetting.initCMLName, false);
+        MessageBoxA(nullptr, "Unknown initialization error", "Error", MB_ICONEXCLAMATION | MB_OK);
+    }
+    return 1;
 }
 

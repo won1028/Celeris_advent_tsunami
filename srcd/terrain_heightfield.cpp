@@ -37,6 +37,7 @@
 
 #include "settings.hpp"
 #include "terrain_heightfield.hpp"
+#include "startup_progress.hpp"
 
 #include <fstream>
 #include <sstream>
@@ -750,6 +751,7 @@ void ReadTerrainSource()
 
 void UpdateTerrainHeightfield(bool sourceReady){
     if (!initSetting.rereadBathy) return;
+    StartupProgress::Stage progress("Allocating CPU bathymetry arrays...");
     using namespace std;
 
     const int nx = GetIntSetting("mesh_size_x");
@@ -765,7 +767,10 @@ void UpdateTerrainHeightfield(bool sourceReady){
     // BY(i,j) = 0.5 * (B(i-1/2, j+1/2) + B(i+1/2, j+1/2))
     // BA(i,j) = 0.25 * (B(i-1/2, j-1/2) + B(i-1/2, j+1/2) + B(i+1/2, j-1/2) + B(i+1/2, j+1/2))
 
-    if (!sourceReady) ReadTerrainSource();
+    if (!sourceReady) {
+        progress.next("Reading Bathymetry...");
+        ReadTerrainSource();
+    }
 
     L = GetSetting("valley_length");
     W = GetSetting("valley_width");
@@ -773,8 +778,10 @@ void UpdateTerrainHeightfield(bool sourceReady){
     const float dx = W / (nx - 1);
     const float dy = L / (ny - 1);
 
+    progress.next("Interpolating bathymetry...");
     updateBathymetry();
 
+    progress.next("Reconstructing bathymetry (wet/dry preprocessing)...");
     preprocessCornerBathymetry(nx, ny);
 
     for (int j = 0; j < ny + 4; ++j) {
@@ -786,6 +793,7 @@ void UpdateTerrainHeightfield(bool sourceReady){
         }
     }
 
+    progress.next("Building spherical metric and Coriolis fields...");
     // 6) fill metric entries
     for (int j = 0; j < ny + 4; ++j) {
         for (int i = 0; i < nx + 4; ++i) {
@@ -839,6 +847,7 @@ void UpdateTerrainHeightfield(bool sourceReady){
         }
     }
 
+    progress.next("Building terrain heightfield and bed gradients...");
     // 7) terrain heightfield from BA
     for (int j = 0; j < ny + 4; ++j) {
         for (int i = 0; i < nx + 4; ++i) {

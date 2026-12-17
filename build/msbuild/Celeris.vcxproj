@@ -19,6 +19,7 @@
     <ClCompile Include="..\..\srcd\gui_manager.cpp" />
     <ClCompile Include="..\..\srcd\settings.cpp" />
     <ClCompile Include="..\..\srcd\main.cpp" />
+    <ClCompile Include="..\..\srcd\startup_progress.cpp" />
     <ClCompile Include="..\..\srcd\toml_case.cpp" />
     <ClCompile Include="..\..\srcd\okada.cpp" />
     <ClCompile Include="..\..\srcd\terrain_heightfield.cpp" />

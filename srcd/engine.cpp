@@ -37,6 +37,7 @@
 #include "engine.hpp"
 #include "settings.hpp"
 #include "terrain_heightfield.hpp"
+#include "startup_progress.hpp"
 #include "okada.hpp"
 
 #include <iostream>
@@ -1129,6 +1130,8 @@ namespace {
 
 void ShallowWaterEngine::prepareFaultMaps()
 {
+    StartupProgress::Stage progress(initSetting.okadaGpu ?
+        "Preparing Okada rupture maps (GPU)..." : "Preparing Okada rupture maps (CPU)...");
     const int nx=GetIntSetting("mesh_size_x"), ny=GetIntSetting("mesh_size_y");
     double west,south,east,north;
     if (!TerrainGetCellLonLat(2,2,west,south) || !TerrainGetCellLonLat(nx+1,ny+1,east,north))
@@ -1223,11 +1226,15 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
     : device(device_), context(context_), current_timestep(0), old_timestep(0), old_old_timestep(0), total_time(0)
 {
     // create D3D objects
+    StartupProgress::Stage startup("Compiling shaders (initial setup)...");
     createShadersAndInputLayout();
+    startup.next("Creating Direct3D constant buffers...");
     createConstantBuffers();
+    startup.next("Loading graphics textures and skybox...");
     loadGraphics();
     createWaterRenderStates();
     loadSkybox(2); // 2 is the default skybox.
+    startup.finish();
 
     // remesh already initializes terrain and state. Avoid the extra FP32
     // w -> h -> w round trip so eta_init matches the first solver state.
@@ -1243,14 +1250,21 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
     gaugeCsvStates.clear();
     haveMaxWave = false;
     maxWaveDirty = false;
+    StartupProgress::Stage progress("Creating mesh vertices and indices...");
     createMeshBuffers();
+    progress.next("Creating simulation and boundary vertex buffers...");
     createSimBuffers();
+    progress.next("Allocating terrain GPU textures...");
     createTerrainTexture();
+    progress.finish();
     fillTerrainTextureLite();
+    progress.next("Configuring display limits and output ranges...");
     setMinMaxSetting();
     if (initSetting.tomlCase) resolveGeographicRanges();
 	//ST_: I added createShadersAndInputLayout to make all the shaders each time we remesh.
+    progress.next("Compiling shaders (mesh setup)...");
 	createShadersAndInputLayout();
+    progress.finish();
 	createSimTextures(reset_type);
 
 
@@ -1772,6 +1786,7 @@ void ShallowWaterEngine::timestep()
 	const int countOfMatricesYdirection = st_getCountOfMatrices(ny);
 
 	if (bootstrap_needed) {
+        StartupProgress::Stage reconstruction("Initial cell-face reconstruction (Pass 1, GPU submission)...");
         // Pass 1
         // read: old_state; bottom
         // write: h, u, v, c
@@ -3915,6 +3930,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 	*/
 
+    StartupProgress::Stage progress("Building initial water state (CPU / hot start)...");
     boost::scoped_array<float> ic(new float[(nx+4) * (ny+4) * 4]);
     float *p = &ic[0];
 
@@ -4092,6 +4108,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
             *p++ = 0.0f; // won
 		}
 	}
+    progress.next("Applying initial rupture and filling ghost cells...");
     // Apply the sum once before extending the physical cells into ghost layers.
     if (nextRupture < ruptureMaps.size() && ruptureMaps[nextRupture].first == 0) {
         auto delta = readDueFaults(ruptureMaps,nextRupture,0,nx,ny);
@@ -4112,9 +4129,12 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	fileIn.close();
 
     // Record the actual initial state before any solver step modifies it.
-    if (initSetting.saveInitialEta)
+    if (initSetting.saveInitialEta) {
+        progress.next("Writing initial eta output...");
         dumpInitialEtaToFile(&ic[0], nx, ny);
+    }
 
+    progress.next("Allocating and uploading simulation GPU textures...");
     D3D11_SUBRESOURCE_DATA sd;
     memset(&sd, 0, sizeof(sd));
     sd.pSysMem = &ic[0];
@@ -4135,6 +4155,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     // The first two textures already contain the actual initial state.
     // Reuse the CPU buffer to seed the peak with t=0 (including lows).
     if (initSetting.saveMaxWave) {
+        progress.next("Initializing maximum wave-height tracking...");
         for (int j=0;j<ny+4;++j) for (int i=0;i<nx+4;++i) {
             const size_t cell=size_t(j)*(nx+4)+i;
             const float w=ic[4*cell], bed=g_bottom[cell].BA;
@@ -4148,6 +4169,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 
 	if (initSetting.isBoussinesq) { // jewon removeing SRV RTV for boussinesq shaders
+        progress.next("Creating Boussinesq solver matrices...");
 //// Initializing right hand side (RHS)
 	boost::scoped_array<float> tempRHS;
 	tempRHS.reset(new float[(nx_plus_4) * (ny_plus_4) * 4]);
@@ -4423,6 +4445,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	correction_steps_count = initSetting.correctionStepsNum;
 
 
+    progress.next("Allocating GPU readback and gauge staging buffers...");
     // Create a staging texture so we can read the data back again when required
     // (e.g. for debugging, or when changing terrain level)
     // TODO: we should be able to get away without using this staging texture; that would save a bit of memory
@@ -4551,7 +4574,9 @@ void ShallowWaterEngine::fillTerrainTextureLite()
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
 
+    StartupProgress::Stage progress("Reading Bathymetry...");
     ReadTerrainSource();
+    progress.finish();
     ruptureMaps.clear();
     nextRupture = 0;
     ruptureEulerSteps = 0;
@@ -4566,6 +4591,7 @@ void ShallowWaterEngine::fillTerrainTextureLite()
         UpdateTerrainHeightfield(true);
     }
 
+    progress.next("Uploading terrain and spherical metrics to GPU...");
     // Write the new terrain textures
     context->UpdateSubresource(m_psTerrainTexture.get(),
                                0,   // subresource

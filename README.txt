@@ -150,11 +150,20 @@ conditions (e.g. periodic exchange or sponge damping).
 * graphics and camera: see the example for colormap and grid settings.
   Use Cbar On / Cbar Off next to Fixed view to show or hide the draggable,
   resizable, titleless colorbar overlay (hidden at startup). The surface
-  legend uses two decimal places; terrain ticks are whole metres. Both
-  legends share aligned bar endpoints and update with the
-  active display limits and reuse the renderer's palette textures. Terrain
-  uses the same sea-level-centered color mapping as the terrain shader.
+  legend uses two decimal places and follows the active surface palette,
+  shading variable and display limits. No terrain legend is shown.
   The legend remains on the simulation viewport when controls are detached.
+  The Capture tab provides two JPEG exports (95% quality):
+  - Domain Capture renders the complete physical mesh from directly above,
+    with its physical aspect ratio and a 3840-pixel longest map axis. It
+    uses the current graphics settings, omits the skybox, preserves the
+    live camera, and adds a centered white-footer legend only if Cbar is on.
+  - Screen Capture saves the current simulation viewport (excluding the
+    control panel), including the skybox and visible colorbar as displayed.
+  JPEGs are written to the output directory's captures subfolder (or the
+  case directory if no output directory was configured), with simulation
+  time in their names and unique suffixes to avoid overwriting files.
+  Capture errors appear in the Capture tab without stopping the solver.
   Surface palettes: RdBu_r (default, 1), Uniform water (0), Parula (2),
   Jet (3), roma_r (4), Custom (5), balance (6), vik (7). Terrain palettes:
   topo (default, 6), bukavu (7), oleron (8), Custom (9).

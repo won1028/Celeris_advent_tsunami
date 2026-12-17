@@ -566,30 +566,6 @@ void DrawPaletteSpan(ImDrawList* draw, ImTextureID texture,
     }
 }
 
-float TerrainPaletteU(float value, float lo, float hi)
-{
-    return value <= 0.0f ? 0.5f*(value-lo)/(0.0001f-lo)
-                         : 0.5f+0.5f*value/(hi+0.0001f);
-}
-
-void DrawTerrainPalette(ImDrawList* draw, ImTextureID texture,
-                        float left, float right, float top, float bottom,
-                        float lo, float hi)
-{
-    // Elevations below and above sea level each use half of the palette.
-    // The zero elevation position on the numeric bar is (0-lo)/(hi-lo).
-    if (lo < 0.0f && hi > 0.0f) {
-        const float zeroX = left+(right-left)*(-lo)/(hi-lo);
-        DrawPaletteSpan(draw, texture, left, zeroX, top, bottom,
-            TerrainPaletteU(lo,lo,hi), TerrainPaletteU(0.0f,lo,hi));
-        DrawPaletteSpan(draw, texture, zeroX, right, top, bottom,
-            0.5f, TerrainPaletteU(hi,lo,hi));
-    } else {
-        DrawPaletteSpan(draw, texture, left, right, top, bottom,
-            TerrainPaletteU(lo,lo,hi), TerrainPaletteU(hi,lo,hi));
-    }
-}
-
 const char* SurfaceColorbarTitle(int variable)
 {
     switch (variable) {
@@ -607,61 +583,42 @@ struct ColorbarTick {
     float fraction;
 };
 
-std::vector<ColorbarTick> MakeColorbarTicks(float lo, float hi, bool terrain)
+std::vector<ColorbarTick> MakeColorbarTicks(float lo, float hi)
 {
     std::vector<ColorbarTick> ticks;
     if (!std::isfinite(lo) || !std::isfinite(hi)) return ticks;
     const double span = double(hi) - double(lo);
-    if (terrain) {
-        // Snap each quartile to an integer within the visible range, and
-        // place ticks at the corresponding scalar position, not the quartile.
-        const double first = std::ceil(std::min(lo,hi));
-        const double last = std::floor(std::max(lo,hi));
-        if (first > last) return ticks;
-        for (int i=0; i<5; ++i) {
-            const double value = std::max(first, std::min(last,
-                std::round(double(lo)+span*i/4.0)));
-            if (!ticks.empty() && ticks.back().value == value) continue;
-            ticks.push_back({value, span == 0.0 ? 0.5f : float((value-lo)/span)});
-        }
-    } else {
-        for (int i=0; i<5; ++i)
-            ticks.push_back({double(lo)+span*i/4.0, i/4.0f});
-    }
+    for (int i=0; i<5; ++i)
+        ticks.push_back({double(lo)+span*i/4.0, i/4.0f});
     return ticks;
 }
 
-void FormatColorbarTick(char (&label)[64], double value, bool terrain)
+void FormatColorbarTick(char (&label)[64], double value)
 {
-    // Avoid negative zero in both the integer and two-decimal legends.
-    if (terrain)
-        std::snprintf(label, sizeof(label), "%.0f", value == 0.0 ? 0.0 : value);
-    else
-        std::snprintf(label, sizeof(label), "%.2f", std::abs(value) < 0.005 ? 0.0 : value);
+    std::snprintf(label, sizeof(label), "%.2f", std::abs(value) < 0.005 ? 0.0 : value);
 }
 
 float MaxTickLabelWidth(ImFont* font, float fontSize,
-                        const std::vector<ColorbarTick>& ticks, bool terrain)
+                        const std::vector<ColorbarTick>& ticks)
 {
     float widest = 0.0f;
     for (const auto& tick : ticks) {
         char label[64];
-        FormatColorbarTick(label,tick.value,terrain);
+        FormatColorbarTick(label,tick.value);
         widest = std::max(widest,font->CalcTextSizeA(fontSize,FLT_MAX,0,label).x);
     }
     return widest;
 }
 
-// A shared margin means the full bar is at least width - widest - 2.
-// Account for the closest adjacent labels, including rounded terrain ticks.
+// Reserve enough width for each pair of adjacent labels.
 float RequiredTickBarWidth(ImFont* font, float fontSize,
-                           const std::vector<ColorbarTick>& ticks, bool terrain)
+                           const std::vector<ColorbarTick>& ticks)
 {
     float required = 0.0f;
     for (size_t i=1; i<ticks.size(); ++i) {
         char a[64], b[64];
-        FormatColorbarTick(a,ticks[i-1].value,terrain);
-        FormatColorbarTick(b,ticks[i].value,terrain);
+        FormatColorbarTick(a,ticks[i-1].value);
+        FormatColorbarTick(b,ticks[i].value);
         const float spacing = ticks[i].fraction-ticks[i-1].fraction;
         if (spacing > 0.0f) {
             const float textWidth = (font->CalcTextSizeA(fontSize,FLT_MAX,0,a).x+
@@ -675,12 +632,12 @@ float RequiredTickBarWidth(ImFont* font, float fontSize,
 void DrawColorbarRow(ImDrawList* draw, ImFont* font, float fontSize,
                      ImVec2 origin, float width, float rowHeight, float margin,
                      const char* title, const ID3D11ShaderResourceView* texture,
-                     float lo, float hi, bool terrain, const char* inactive,
+                     float lo, float hi, const char* inactive,
                      const std::vector<ColorbarTick>& ticks)
 {
     const ImU32 ink = IM_COL32(25,25,25,255);
 
-    // The shared margin aligns the two bars and keeps their end labels inside.
+    // Keep both end labels within the legend.
     const float left = origin.x+margin, right = origin.x+width-margin;
     const float gap = fontSize*0.10f, tick = fontSize*0.25f;
     const float top = origin.y+fontSize+gap;
@@ -689,11 +646,8 @@ void DrawColorbarRow(ImDrawList* draw, ImFont* font, float fontSize,
     draw->AddText(font,fontSize,ImVec2(origin.x+(width-titleSize.x)*0.5f,origin.y),ink,title);
     if (texture && !inactive) {
         const ImTextureID id = reinterpret_cast<ImTextureID>(texture);
-        if (terrain)
-            DrawTerrainPalette(draw,id,left,right,top,bottom,lo,hi);
-        else
-            DrawPaletteSpan(draw,id,left,right,top,bottom,
-                lo == hi ? 0.5f : 0.0f,lo == hi ? 0.5f : 1.0f);
+        DrawPaletteSpan(draw,id,left,right,top,bottom,
+            lo == hi ? 0.5f : 0.0f,lo == hi ? 0.5f : 1.0f);
     } else {
         // Inactive legends need no tick marks; give the message the remaining
         // row height so the larger UI font does not overlap the labels.
@@ -712,12 +666,58 @@ void DrawColorbarRow(ImDrawList* draw, ImFont* font, float fontSize,
     draw->AddRect(ImVec2(left,top),ImVec2(right,bottom),ink);
     for (const auto& t : ticks) {
         char label[64];
-        FormatColorbarTick(label,t.value,terrain);
+        FormatColorbarTick(label,t.value);
         const float x = left+(right-left)*t.fraction;
         draw->AddLine(ImVec2(x,bottom),ImVec2(x,bottom+tick),ink);
         const ImVec2 sz = font->CalcTextSizeA(fontSize,FLT_MAX,0,label);
         draw->AddText(font,fontSize,ImVec2(x-sz.x*0.5f,bottom+tick+gap),ink,label);
     }
+}
+
+void DrawSurfaceColorbar(ImDrawList* draw, ImFont* font, float fontSize, ImVec2 origin,
+                         float width, float height, const ShallowWaterEngine& engine)
+{
+    fontSize = std::min(fontSize, height/3.0f);
+    if (width <= 16.0f || fontSize <= 0.0f) return;
+    const bool uniformWater = GetIntSetting("Surface Shading") == PHOTOREALISTIC;
+    const float lo = GetSetting("Colormap Min"), hi = GetSetting("Colormap Max");
+    const char* title = SurfaceColorbarTitle(GetIntSetting("Shading Variable"));
+    const auto ticks = MakeColorbarTicks(lo,hi);
+    const float longest = MaxTickLabelWidth(font,fontSize,ticks);
+    const float needed = longest + RequiredTickBarWidth(font,fontSize,ticks);
+    if (needed > width-2.0f) fontSize *= (width-2.0f)/needed;
+    const float titleWidth = font->CalcTextSizeA(fontSize,FLT_MAX,0,title).x;
+    if (titleWidth > width) fontSize *= width/titleWidth;
+    const float margin = 1.0f+0.5f*MaxTickLabelWidth(font,fontSize,ticks);
+    DrawColorbarRow(draw,font,fontSize,origin,width,height,margin,title,
+        engine.surfaceColormapView(),lo,hi,uniformWater ? "Uniform water - scale inactive" : nullptr,ticks);
+}
+
+struct DomainCaptureLayout {
+    int mapWidth, mapHeight, imageWidth, imageHeight, xOffset;
+    float legendWidth, legendFont;
+};
+
+DomainCaptureLayout MakeDomainCaptureLayout(double width, double length, bool colorbar)
+{
+    if (!std::isfinite(width) || !std::isfinite(length) || width <= 0.0 || length <= 0.0)
+        throw std::runtime_error("Invalid domain dimensions for capture.");
+    // Preserve the physical aspect ratio at up to 3840 pixels on the longer
+    // map axis. The optional white footer never covers simulation cells.
+    const double longest = std::max(width,length);
+    DomainCaptureLayout result = {};
+    result.mapWidth = std::max(1,int(std::lround(3840.0*(width/longest))));
+    result.mapHeight = std::max(1,int(std::lround(3840.0*(length/longest))));
+    result.imageWidth = colorbar ? std::max(420,result.mapWidth) : result.mapWidth;
+    result.imageHeight = result.mapHeight;
+    result.xOffset = (result.imageWidth-result.mapWidth)/2;
+    if (colorbar) {
+        result.legendWidth = std::min(float(result.imageWidth)-16.0f,
+                                      std::max(420.0f,0.4f*result.imageWidth));
+        result.legendFont = std::min(48.0f,std::max(20.0f,result.legendWidth/21.0f));
+        result.imageHeight += int(std::ceil(3.3f*result.legendFont+16.0f));
+    }
+    return result;
 }
 
 void DrawVisualOptions()
@@ -744,9 +744,9 @@ void GuiManager::drawColorbars(const ShallowWaterEngine& engine, float mapWidth,
     colorbarVisible = false;
     if (!colorbarEnabled) return;
     // Keep the floating ImGui window entirely inside the simulation viewport.
-    if (mapWidth < 120.0f || mapHeight < 110.0f) return;
+    if (mapWidth < 120.0f || mapHeight < 50.0f) return;
     const float maxWidth = mapWidth-4.0f, maxHeight = mapHeight-4.0f;
-    const float minWidth = std::min(260.0f,maxWidth), minHeight = std::min(130.0f,maxHeight);
+    const float minWidth = std::min(260.0f,maxWidth), minHeight = std::min(72.0f,maxHeight);
     const float w = clampBar(colorbarWidth,minWidth,maxWidth);
     const float h = clampBar(colorbarHeight,minHeight,maxHeight);
     const ImVec2 pos(clampBar(colorbarX,0.0f,mapWidth-w),
@@ -770,50 +770,60 @@ void GuiManager::drawColorbars(const ShallowWaterEngine& engine, float mapWidth,
     if (open) {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
-        const float rowHeight = avail.y*0.5f;
-        // The former window title used the standard UI font (20 px).
-        // Keep that size unless a small viewport or narrow resize requires fitting.
-        float fontSize = std::min(ImGui::GetFontSize(), rowHeight/3.0f);
-        if (avail.x > 16.0f && fontSize > 0.0f) {
-            ImDrawList* draw = ImGui::GetWindowDrawList();
-            ImFont* font = ImGui::GetFont();
-            const bool uniformWater = GetIntSetting("Surface Shading") == PHOTOREALISTIC;
-            const bool customTerrain = NormalizeTerrainTexture(GetIntSetting("Terrain Texture")) == TERRAIN_CUSTOM;
-            const float surfaceMin = GetSetting("Colormap Min"), surfaceMax = GetSetting("Colormap Max");
-            const float terrainMin = GetSetting("Colormap Min "), terrainMax = GetSetting("Colormap Max ");
-            const char* surfaceTitle = SurfaceColorbarTitle(GetIntSetting("Shading Variable"));
-            const char* terrainTitle = "Elevation (m)";
-            const auto surfaceTicks = MakeColorbarTicks(surfaceMin,surfaceMax,false);
-            const auto terrainTicks = MakeColorbarTicks(terrainMin,terrainMax,true);
-            // Fit both rows with the same font size and aligned bar endpoints.
-            const float longest = std::max(MaxTickLabelWidth(font,fontSize,surfaceTicks,false),
-                                          MaxTickLabelWidth(font,fontSize,terrainTicks,true));
-            const float needed = longest + std::max(
-                RequiredTickBarWidth(font,fontSize,surfaceTicks,false),
-                RequiredTickBarWidth(font,fontSize,terrainTicks,true));
-            if (needed > avail.x-2.0f)
-                fontSize *= (avail.x-2.0f)/needed;
-            const float titleWidth = std::max(font->CalcTextSizeA(fontSize,FLT_MAX,0,surfaceTitle).x,
-                                             font->CalcTextSizeA(fontSize,FLT_MAX,0,terrainTitle).x);
-            if (titleWidth > avail.x) fontSize *= avail.x/titleWidth;
-            const float margin = 1.0f+0.5f*std::max(
-                MaxTickLabelWidth(font,fontSize,surfaceTicks,false),
-                MaxTickLabelWidth(font,fontSize,terrainTicks,true));
-            DrawColorbarRow(draw,font,fontSize,origin,avail.x,rowHeight,margin,
-                surfaceTitle,engine.surfaceColormapView(),surfaceMin,surfaceMax,false,
-                uniformWater ? "Uniform water - scale inactive" : nullptr,surfaceTicks);
-            DrawColorbarRow(draw,font,fontSize,ImVec2(origin.x,origin.y+rowHeight),
-                avail.x,rowHeight,margin,terrainTitle,engine.terrainColormapView(),
-                terrainMin,terrainMax,true,customTerrain ? "Custom texture - scale inactive" : nullptr,terrainTicks);
-            ImGui::Dummy(avail);
-        }
+        DrawSurfaceColorbar(ImGui::GetWindowDrawList(),ImGui::GetFont(),ImGui::GetFontSize(),
+                            origin,avail.x,avail.y,engine);
+        ImGui::Dummy(avail);
     }
     ImGui::End();
     ImGui::PopStyleVar();
 }
 
-void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed)
+std::string GuiManager::saveDomainCapture(ShallowWaterEngine& engine)
 {
+    const DomainCaptureLayout layout = MakeDomainCaptureLayout(GetSetting("valley_width"),
+        GetSetting("valley_length"),colorbarEnabled);
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = UINT(layout.imageWidth); desc.Height = UINT(layout.imageHeight);
+    desc.MipLevels = 1; desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1; desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> image;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+    if (FAILED(device->CreateTexture2D(&desc,nullptr,image.GetAddressOf())) ||
+        FAILED(device->CreateRenderTargetView(image.Get(),nullptr,target.GetAddressOf())))
+        throw std::runtime_error("Could not allocate the domain capture render target.");
+    engine.renderDomain(target.Get(),layout.mapWidth,layout.mapHeight,layout.xOffset);
+    if (colorbarEnabled) {
+        // Use the real palette SRV and the same numeric labels as the popup.
+        // The independent list lives only for this export and cannot alter its position.
+        ImDrawList legend(ImGui::GetDrawListSharedData());
+        legend._ResetForNewFrame();
+        legend.PushTextureID(ImGui::GetIO().Fonts->TexID);
+        legend.PushClipRect(ImVec2(0,0),ImVec2(float(layout.imageWidth),float(layout.imageHeight)));
+        const ImVec2 origin((layout.imageWidth-layout.legendWidth)*0.5f,float(layout.mapHeight)+8.0f);
+        DrawSurfaceColorbar(&legend,ImGui::GetFont(),layout.legendFont,origin,
+                            layout.legendWidth,float(layout.imageHeight-layout.mapHeight)-16.0f,engine);
+        legend.PopClipRect();
+        legend.PopTextureID();
+        ImDrawData data;
+        data.Valid = true;
+        data.DisplayPos = ImVec2(0,0);
+        data.DisplaySize = ImVec2(float(layout.imageWidth),float(layout.imageHeight));
+        data.FramebufferScale = ImVec2(1,1);
+        data.AddDrawList(&legend);
+        ID3D11RenderTargetView* renderTarget = target.Get();
+        context->OMSetRenderTargets(1,&renderTarget,nullptr);
+        ImGui_ImplDX11_RenderDrawData(&data);
+        context->OMSetRenderTargets(0,nullptr,nullptr);
+    }
+    return engine.saveCaptureJpeg(target.Get(),desc.Width,desc.Height,true);
+}
+
+void GuiManager::draw(ID3D11RenderTargetView* target, ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed)
+{
+    enum class CaptureRequest { None, Domain, Screen };
+    CaptureRequest capture = CaptureRequest::None;
     RECT client = {};
     GetClientRect(hwnd, &client);
     // Build the detached legend before controls change settings, so its labels
@@ -964,6 +974,17 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
             if (ImGui::Button("Save inundation")) initSetting.saveInundation = true;
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Capture")) {
+            if (ImGui::Button("Domain Capture")) capture = CaptureRequest::Domain;
+            if (ImGui::Button("Screen Capture")) capture = CaptureRequest::Screen;
+            ImGui::TextWrapped("JPEG files are saved in the output captures folder.");
+            if (!captureStatus.empty()) {
+                if (captureFailed) ImGui::PushStyleColor(ImGuiCol_Text,IM_COL32(170,25,25,255));
+                ImGui::TextWrapped("%s",captureStatus.c_str());
+                if (captureFailed) ImGui::PopStyleColor();
+            }
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     ImGui::End();
@@ -1004,5 +1025,23 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
         }
     }
     context->OMSetRenderTargets(0, nullptr, nullptr);
+    // Capture after GUI composition, before Present; the Screen image therefore
+    // matches the actual map viewport and colorbar without capturing the controls.
+    if (capture != CaptureRequest::None) {
+        try {
+            std::string path;
+            if (capture == CaptureRequest::Screen) {
+                path = engine.saveCaptureJpeg(target,UINT(mapWidth),UINT(std::max(0L,client.bottom)),false);
+            } else {
+                path = saveDomainCapture(engine);
+            }
+            captureStatus = "Saved: "+path;
+            captureFailed = false;
+        } catch (const std::exception& e) {
+            context->OMSetRenderTargets(0,nullptr,nullptr);
+            captureStatus = std::string("Capture failed: ")+e.what();
+            captureFailed = true;
+        }
+    }
     if (switchHost) changePanelHost();
 }

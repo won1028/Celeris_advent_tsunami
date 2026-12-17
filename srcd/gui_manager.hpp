@@ -37,6 +37,7 @@
 #pragma once
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <string>
 
 class ShallowWaterEngine;
 struct ImFont;
@@ -48,7 +49,7 @@ public:
     ~GuiManager();
     GuiManager(const GuiManager&) = delete;
     GuiManager& operator=(const GuiManager&) = delete;
-    void draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed);
+    void draw(ID3D11RenderTargetView* target, ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed);
     bool isPause() const { return paused; }
     bool isPanelAttached() const { return popup == nullptr; }
     bool isFixedView() const { return fixedView; }
@@ -67,12 +68,15 @@ private:
     void changePanelHost();
     void resizePopup();
     void drawColorbars(const ShallowWaterEngine& engine, float mapWidth, float mapHeight);
+    std::string saveDomainCapture(ShallowWaterEngine& engine);
+    std::string captureStatus;
+    bool captureFailed = false;
     void createColorbarContext();
     void destroyColorbarContext();
     // Detached controls use a second ImGui context for the simulation overlay.
     ImGuiContext* colorbarContext = nullptr;
     float colorbarX = 12.0f, colorbarY = 12.0f;
-    float colorbarWidth = 420.0f, colorbarHeight = 130.0f;
+    float colorbarWidth = 420.0f, colorbarHeight = 72.0f;
     bool colorbarEnabled = false;
     bool colorbarReposition = true, colorbarVisible = false;
     HWND popup = nullptr;

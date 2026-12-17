@@ -45,6 +45,7 @@
 #include <future>
 #include <cstdio>
 #include <cstdint>
+#include <climits>
 #include <map>
 #include <iomanip>
 #include <cstring>
@@ -59,6 +60,10 @@
 #include "coercri/timer/generic_timer.hpp"
 
 #include <d3d11.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
 #include <d3dx11.h>
 #include <d3dcompiler.h>
 #include <d3dx10math.h>
@@ -3148,6 +3153,28 @@ void ShallowWaterEngine::addSolitaryWave(){
 
 void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
 {
+    renderScene(render_target_view, m_psConstantBuffer.get(), vp_width, vp_height, 0, true);
+}
+
+void ShallowWaterEngine::renderDomain(ID3D11RenderTargetView* rtv, int mapWidth, int mapHeight, int xOffset)
+{
+    // A separate constant buffer keeps the currently displayed camera and its
+    // projection untouched. Only the on-demand capture uses the orthographic view.
+    D3D11_BUFFER_DESC desc = {};
+    m_psConstantBuffer.get()->GetDesc(&desc);
+    Microsoft::WRL::ComPtr<ID3D11Buffer> captureBuffer;
+    const HRESULT hr = device->CreateBuffer(&desc, nullptr, captureBuffer.GetAddressOf());
+    if (FAILED(hr)) throw Coercri::DXError("Cannot create domain capture constants", hr);
+    fillGraphicsConstantBuffer(captureBuffer.Get(), true);
+    const float white[] = {1,1,1,1};
+    context->ClearRenderTargetView(rtv, white);
+    renderScene(rtv, captureBuffer.Get(), mapWidth, mapHeight, xOffset, false);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+}
+
+void ShallowWaterEngine::renderScene(ID3D11RenderTargetView* render_target_view,
+        ID3D11Buffer* graphicsBuffer, int mapWidth, int mapHeight, int xOffset, bool drawBackground)
+{
     // Setup rendering state
     context->ClearState();
 
@@ -3170,17 +3197,17 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     context->VSSetShaderResources(2, 1, &normal_tex);
 	context->VSSetShaderResources(4, 1, &auxiliary1_tex);
 
-    ID3D11Buffer * cst_buf = m_psConstantBuffer.get();
+    ID3D11Buffer * cst_buf = graphicsBuffer;
     context->VSSetConstantBuffers(0, 1, &cst_buf);
 
     // viewport
     D3D11_VIEWPORT vp;
     memset(&vp, 0, sizeof(vp));
-    vp.Width = float(vp_width);
-    vp.Height = float(vp_height);
+    vp.Width = float(mapWidth);
+    vp.Height = float(mapHeight);
     vp.MinDepth = 0;
     vp.MaxDepth = 1;
-    vp.TopLeftX = 0;
+    vp.TopLeftX = float(xOffset);
     vp.TopLeftY = 0;
     context->RSSetViewports(1, &vp);
 
@@ -3242,11 +3269,11 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
         bindMesh();
         drawMesh(m_psWaterVertexShader.get(), m_psWaterPixelShader.get());
         drawMesh(m_psTerrainVertexShader.get(), m_psTerrainPixelShader.get());
-        drawSkybox();
+        if (drawBackground) drawSkybox();
     } else {
         // Draw the background without writing depth, then the opaque terrain.
         // This gives the water pass the correct color and depth to blend over.
-        drawSkybox();
+        if (drawBackground) drawSkybox();
         bindMesh();
         drawMesh(m_psTerrainVertexShader.get(), m_psTerrainPixelShader.get());
 
@@ -3260,6 +3287,154 @@ void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
     }
 }
 
+
+
+namespace {
+void CheckCaptureResult(HRESULT hr, const char* operation)
+{
+    if (FAILED(hr)) throw Coercri::DXError(operation, hr);
+}
+
+class CaptureComApartment {
+public:
+    CaptureComApartment() : result(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))
+    {
+        if (FAILED(result) && result != RPC_E_CHANGED_MODE)
+            CheckCaptureResult(result, "Cannot initialize JPEG encoder");
+    }
+    ~CaptureComApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+private:
+    HRESULT result;
+};
+
+std::wstring CaptureWidePath(const std::string& path)
+{
+    const int length = MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, nullptr, 0);
+    if (length <= 0) throw std::runtime_error("Invalid capture output path.");
+    std::wstring wide(size_t(length), L'\0');
+    if (!MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, &wide[0], length))
+        throw std::runtime_error("Invalid capture output path.");
+    return wide;
+}
+
+void CopyCaptureBgr(const BYTE* source, UINT rowPitch, UINT width, UINT height,
+                    bool rgba, BYTE* bgr)
+{
+    for (UINT y=0; y<height; ++y) {
+        const BYTE* row = source+size_t(y)*rowPitch;
+        BYTE* output = bgr+size_t(y)*width*3u;
+        for (UINT x=0; x<width; ++x) {
+            output[3*x]   = row[4*x+(rgba ? 2 : 0)];
+            output[3*x+1] = row[4*x+1];
+            output[3*x+2] = row[4*x+(rgba ? 0 : 2)];
+        }
+    }
+}
+
+void WriteCaptureJpeg(const std::string& path, UINT width, UINT height, std::vector<BYTE>& bgr)
+{
+    using Microsoft::WRL::ComPtr;
+    CaptureComApartment com;
+    ComPtr<IWICImagingFactory> factory;
+    CheckCaptureResult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(factory.GetAddressOf())), "Cannot create WIC imaging factory");
+    ComPtr<IWICStream> stream;
+    CheckCaptureResult(factory->CreateStream(stream.GetAddressOf()), "Cannot create JPEG stream");
+    const std::wstring wide = CaptureWidePath(path);
+    CheckCaptureResult(stream->InitializeFromFilename(wide.c_str(), GENERIC_WRITE), "Cannot open JPEG output");
+    ComPtr<IWICBitmapEncoder> encoder;
+    CheckCaptureResult(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, encoder.GetAddressOf()),
+        "Cannot create JPEG encoder");
+    CheckCaptureResult(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache), "Cannot initialize JPEG encoder");
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> properties;
+    CheckCaptureResult(encoder->CreateNewFrame(frame.GetAddressOf(), properties.GetAddressOf()),
+        "Cannot create JPEG frame");
+    if (properties) {
+        PROPBAG2 option = {};
+        option.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+        VARIANT quality = {};
+        quality.vt = VT_R4;
+        quality.fltVal = 0.95f;
+        CheckCaptureResult(properties->Write(1, &option, &quality), "Cannot set JPEG quality");
+    }
+    CheckCaptureResult(frame->Initialize(properties.Get()), "Cannot initialize JPEG frame");
+    CheckCaptureResult(frame->SetSize(width,height), "Cannot set JPEG dimensions");
+    WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat24bppBGR;
+    CheckCaptureResult(frame->SetPixelFormat(&pixelFormat), "Cannot set JPEG pixel format");
+    if (!IsEqualGUID(pixelFormat, GUID_WICPixelFormat24bppBGR))
+        throw std::runtime_error("The JPEG encoder does not support 24-bit BGR.");
+    const UINT stride = width*3u;
+    CheckCaptureResult(frame->WritePixels(height,stride,UINT(bgr.size()),bgr.data()), "Cannot write JPEG pixels");
+    CheckCaptureResult(frame->Commit(), "Cannot finish JPEG frame");
+    CheckCaptureResult(encoder->Commit(), "Cannot finish JPEG file");
+}
+}
+
+std::string ShallowWaterEngine::saveCaptureJpeg(ID3D11RenderTargetView* rtv, UINT width, UINT height, bool domain) const
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Resource> resource;
+    rtv->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> source;
+    CheckCaptureResult(resource.As(&source), "Capture target is not a 2D texture");
+    D3D11_TEXTURE2D_DESC desc = {};
+    source->GetDesc(&desc);
+    if (width == 0 || height == 0 || width > desc.Width || height > desc.Height ||
+        uint64_t(width)*height*3u > UINT_MAX)
+        throw std::runtime_error("Invalid JPEG capture dimensions.");
+    const bool rgba = desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+                      desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    const bool bgra = desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+                      desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
+                      desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                      desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+    if (!rgba && !bgra) throw std::runtime_error("Unsupported capture render-target format.");
+
+    // Copy just the requested viewport. The attached control panel is not part
+    // of a Screen Capture; the already composited colorbar is included as-is.
+    context->OMSetRenderTargets(0,nullptr,nullptr);
+    ComPtr<ID3D11Texture2D> resolved;
+    if (desc.SampleDesc.Count > 1) {
+        D3D11_TEXTURE2D_DESC rd = desc;
+        rd.SampleDesc.Count = 1; rd.SampleDesc.Quality = 0;
+        rd.Usage = D3D11_USAGE_DEFAULT; rd.BindFlags = 0;
+        rd.CPUAccessFlags = 0; rd.MiscFlags = 0;
+        CheckCaptureResult(device->CreateTexture2D(&rd,nullptr,resolved.GetAddressOf()), "Cannot resolve capture target");
+        context->ResolveSubresource(resolved.Get(),0,source.Get(),0,desc.Format);
+        source = resolved;
+    }
+    D3D11_TEXTURE2D_DESC stagingDesc = {};
+    stagingDesc.Width = width; stagingDesc.Height = height;
+    stagingDesc.MipLevels = 1; stagingDesc.ArraySize = 1;
+    stagingDesc.Format = desc.Format; stagingDesc.SampleDesc.Count = 1;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    CheckCaptureResult(device->CreateTexture2D(&stagingDesc,nullptr,staging.GetAddressOf()), "Cannot create JPEG readback");
+    const D3D11_BOX crop = {0,0,0,width,height,1};
+    context->CopySubresourceRegion(staging.Get(),0,0,0,0,source.Get(),0,&crop);
+    std::vector<BYTE> bgr(size_t(width)*height*3u);
+    {
+        MapTexture mapped(*context,*staging.Get());
+        CopyCaptureBgr(static_cast<const BYTE*>(mapped.msr.pData),mapped.msr.RowPitch,
+                       width,height,rgba,bgr.data());
+    }
+    const std::string directory = (initSetting.logPath.empty() || initSetting.logPath == "NA")
+        ? initSetting.initCMLName.substr(0,initSetting.initCMLName.find_last_of("/\\")+1)
+        : initSetting.logPath + "/";
+    std::ostringstream stem;
+    stem << directory << "captures/" << (domain ? "domain_t" : "screen_t")
+         << std::fixed << std::setprecision(3) << total_time << "s";
+    const std::string path = reserveGroup(stem.str(),{".jpg"})+".jpg";
+    try {
+        WriteCaptureJpeg(path,width,height,bgr);
+    } catch (...) {
+        DeleteFileA(path.c_str());
+        throw;
+    }
+    return path;
+}
 
 void ShallowWaterEngine::createShadersAndInputLayout()
 {
@@ -5130,8 +5305,8 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 inline bool isTerraingTextureColormap(int t){
 	return t == TERRAIN_BUKAVU || t == TERRAIN_OLERON || t == TERRAIN_TOPO;
 }
-// update the constant buffers given current settings
-void ShallowWaterEngine::fillConstantBuffers()
+// Build the graphics constants independently from the solver constants.
+void ShallowWaterEngine::fillGraphicsConstantBuffer(ID3D11Buffer* buffer, bool domainCapture)
 {
     const float W = GetSetting("valley_width");
     const float L = GetSetting("valley_length");
@@ -5304,14 +5479,37 @@ void ShallowWaterEngine::fillConstantBuffers()
 
     cb.skybox_mtx = perspective * swap_y_and_z * rotate_around_x * rotate_around_z;
 
-    // Now write it to the const buffer
-    context->UpdateSubresource(m_psConstantBuffer.get(),
+    if (domainCapture) {
+        // Physical vertices are indexed 2..nx+1, 2..ny+1. Map those
+        // endpoints to the exact orthographic rectangle (no ghost cells).
+        // Larger elevations are closer to the camera in D3D's [0,1] depth.
+        const float sx = 2.0f / std::max(1, nx-1);
+        const float sy = 2.0f / std::max(1, ny-1);
+        const float maxElevation = std::max(std::abs(initSetting.stillWaterElevation),
+            std::max(std::abs(initSetting.min_negative_bathy), std::abs(initSetting.max_positive_bathy)));
+        const float extent = std::max(100.0f, (maxElevation+1000.0f)*std::abs(cb.zScale));
+        cb.tex_to_clip = XMMATRIX(sx, 0, 0, -1.0f-2.0f*sx,
+                                  0, sy, 0, -1.0f-2.0f*sy,
+                                  0, 0, -0.5f/extent, 0.5f,
+                                  0, 0, 0, 1);
+    }
+
+    // Write only the requested graphics buffer.
+    context->UpdateSubresource(buffer,
                                0,     // subresource
                                0,     // overwrite whole resource
                                &cb,
                                0,     // row pitch
                                0);    // slab pitch
+}
 
+void ShallowWaterEngine::fillConstantBuffers()
+{
+    fillGraphicsConstantBuffer(m_psConstantBuffer.get(), false);
+    const float W = GetSetting("valley_width");
+    const float L = GetSetting("valley_length");
+    const int nx = GetIntSetting("mesh_size_x");
+    const int ny = GetIntSetting("mesh_size_y");
 
     // Now do the sim parameters
     SimConstBuffer sb;

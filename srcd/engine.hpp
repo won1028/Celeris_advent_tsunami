@@ -89,6 +89,10 @@ public:
 
     // render a frame to the given render target
     void render(ID3D11RenderTargetView *rtv);
+    // Render the complete physical grid north-up, without changing the camera.
+    void renderDomain(ID3D11RenderTargetView* rtv, int mapWidth, int mapHeight, int xOffset);
+    // Save a viewport-sized crop of an already rendered target as a JPEG.
+    std::string saveCaptureJpeg(ID3D11RenderTargetView* rtv, UINT width, UINT height, bool domain) const;
 
     // Borrow the exact shader-resource views used by the map renderer.
     const ID3D11ShaderResourceView* surfaceColormapView() const { return m_psColormapTextureView.get(); }
@@ -145,6 +149,9 @@ private:
 	void fillIrregularWavesDataConstantBuffer(std::string boundarySide);
 	void fillUniformTimeSeriesMainMemoryBuffer();
     void fillConstantBuffers();
+    void fillGraphicsConstantBuffer(ID3D11Buffer* buffer, bool domainCapture);
+    void renderScene(ID3D11RenderTargetView* rtv, ID3D11Buffer* graphicsBuffer,
+                     int mapWidth, int mapHeight, int xOffset, bool drawBackground);
     void createDepthStencil(int w, int h);
     void createWaterRenderStates();
     void loadGraphics();

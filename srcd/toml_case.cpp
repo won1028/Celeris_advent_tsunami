@@ -78,6 +78,15 @@ std::string resolve(const std::string& file, const std::string& path) {
     return file.substr(0, file.find_last_of("/\\")+1) + path;
 }
 
+// Output filenames, including legacy absolute paths, are placed under the
+// configured result directory. Inputs still use resolve() unchanged.
+std::string outputName(const std::string& directory, const std::string& name) {
+    const auto basename = name.substr(name.find_last_of("/\\") + 1);
+    require(!basename.empty() && basename != "." && basename != ".." &&
+            basename.find(':') == std::string::npos, "Invalid output filename: " + name);
+    return directory + "/" + basename;
+}
+
 std::string trim(const std::string& s) {
     auto i = s.find_first_not_of(" \t\r\n");
     return i == std::string::npos ? "" : s.substr(i, s.find_last_not_of(" \t\r\n")-i+1);
@@ -321,10 +330,16 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const bool loggingEnabled = c.value("output.enabled", true);
     s.doLog=c.value(gauge+"enabled",false);
     s.logStep=c.integer(gauge+"log_step",100,1,2147483647);
-    s.logPath = resolve(file, c.str("output.directory", "."));
-    const std::string outputBase = s.logPath + "/";
+    auto directory = c.str("output.directory", "output");
+    // Older cases commonly used "." to scatter results next to the input.
+    if (directory.empty() || directory == "." || directory == "./" || directory == ".\\")
+        directory = "output";
+    s.logPath = resolve(file, directory);
+    while (s.logPath.size() > 1 && (s.logPath.back() == '/' || s.logPath.back() == '\\') &&
+           !(s.logPath.size()==3 && s.logPath[1]==':'))
+        s.logPath.pop_back();
     auto timeAxis = c.str("output.time_axis_prefix");
-    if (!timeAxis.empty()) s.sharedTimePrefix = resolve(outputBase,timeAxis);
+    if (!timeAxis.empty()) s.sharedTimePrefix = outputName(s.logPath,timeAxis);
     const bool groupedRanges = bool(c.table->get_table_qualified("output.ranges"));
     const bool rangesEnabled = !groupedRanges || c.value("output.ranges.enabled", false);
     const auto stepKey = groupedRanges ? "output.ranges.log_step" : "output.range_log_step";
@@ -332,7 +347,17 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.rangeHuHv = c.value(groupedRanges ? "output.ranges.huhv" : "output.range_huhv",false);
     c.records(groupedRanges ? "output.ranges.regions" : "output.ranges", [&](Config& range) {
         require(s.countOfRanges < InitSetting::MAX_NUM_RANGE, "Too many output ranges");
-        const std::string path = resolve(outputBase,range.str("output_file","range.csv"));
+        const auto legacyName = range.str("output_file","range.bin");
+        const bool named = range.table->contains("range_name");
+        const auto name = range.str("range_name");
+        if (named) {
+            // A range name is a filename prefix, not an output path.
+            require(!name.empty() && name.back() != '.' && name.back() != ' ' &&
+                    name.find_first_of("<>:\"/\\|?*") == std::string::npos &&
+                    std::none_of(name.begin(),name.end(),[](unsigned char c){return c<32;}),
+                    "Invalid range_name: "+name);
+        }
+        const std::string path = outputName(s.logPath,named ? name+".bin" : legacyName);
         const bool geo = range.table->contains("lon_min") || range.table->contains("lon_max") ||
                          range.table->contains("lat_min") || range.table->contains("lat_max");
         if (geo) {
@@ -363,7 +388,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         require(s.countOfRanges > 0, "Enabled range output requires [[output.ranges.regions]]");
     if (!rangesEnabled) s.countOfRanges = 0;
     c.str(gauge+"output_file"); // accept old TOML key; output name is fixed
-    s.gaugeOutput=resolve(outputBase,"gauges_ts.csv");
+    s.gaugeOutput=outputName(s.logPath,"gauges_ts.csv");
     s.gaugesFilename=s.gaugeOutput;
     const auto coords = c.str(gauge+"coordinates","lonlat");
     require(coords=="lonlat" || coords=="grid", gauge+"coordinates must be lonlat or grid");
@@ -419,7 +444,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.fullDomainStep=c.integer(full+"log_step",100,1,2147483647);
     s.fullDomainHuHv=c.value(full+"huhv",false);
     c.str(full+"output_file"); // accept old TOML key; output name is fixed
-    s.fullDomainOutput=resolve(outputBase,"output_full.csv");
+    s.fullDomainOutput=outputName(s.logPath,"output_full.bin");
     s.saveInitialEta=c.value(outputSection("eta_init", "eta_init")+"enabled",true);
     s.saveMaxWave=c.value(outputSection("eta_max", "eta_max")+"enabled",true);
     auto& v=s.graphics;

@@ -553,7 +553,7 @@ int real_main()
                 window->cancelInvalidRegion();
                 frame.finish();
                 if (StartupProgress::active())
-                    StartupProgress::finish(initSetting.initCMLName, true, initSetting.debugEnabled);
+                    StartupProgress::finish(initSetting.initCMLName, true, initSetting.debugEnabled, initSetting.logPath);
             
             } else {
                 const int time_to_next_frame = int(last_draw + frame_time - time_now);
@@ -569,7 +569,7 @@ int real_main()
 bool readInputCML();
 bool browseInputCML(){
     // File chooser time is user input, not model initialization.
-    if (StartupProgress::active()) StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+    if (StartupProgress::active()) StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
 
 	OPENFILENAME ofn;       // common dialog box structure
 	char szFile[260];       // buffer for file name
@@ -627,6 +627,7 @@ static void setInitialCamera()
 bool readInputCML()
 {
     initSetting.debugEnabled = false; // Default for omitted TOML setting or legacy CML.
+    initSetting.logPath = initSetting.initCMLName.substr(0,initSetting.initCMLName.find_last_of("/\\")+1) + "output";
     StartupProgress::begin();
     StartupProgress::Stage reading("Reading graphics settings...");
 	if(readGraphicsInput())
@@ -642,7 +643,7 @@ bool readInputCML()
             setInitialCamera();
             return false;
         } catch (const std::exception& e) {
-            StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+            StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
             MessageBoxA(nullptr, e.what(), "TOML case input error", MB_ICONERROR);
             return true;
         }
@@ -658,7 +659,7 @@ bool readInputCML()
 		if(root == NULL)
 		{
 			doc.Clear();
-            StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+            StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
 			MessageBox(0, "Invalid CML input file!", "Error!", MB_OK);
 			return browseInputCML();
 		}
@@ -1100,6 +1101,8 @@ bool readInputCML()
 					//initSetting.logPath = elem->FirstChildElement("logPath")->FirstChild()->ToText()->Value();
 						TiXmlNode* tempChild = elem2->FirstChild();
 						std::string tempString = tempChild? tempChild->ToText()->Value() : "";
+                        if (tempString.empty() || tempString == "." || tempString == "./" || tempString == ".\\")
+                            tempString = "output";
 						const char *pp;
 						pp =  tempString.c_str();
 						if (PathIsRelative(pp)){
@@ -1225,7 +1228,7 @@ bool readInputCML()
 	else
 	{
 		//MessageBox(0, doc.ErrorDesc(), "CML input file not found!", MB_OK);
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
 		MessageBox(0, doc.ErrorDesc(), "CML input error!", MB_OK);
 		return browseInputCML();
 	}
@@ -1403,7 +1406,7 @@ bool readGraphicsInput()
 		if(root == NULL)
 		{	
 			doc.Clear();
-            StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+            StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
 			MessageBox(0, "Invalid graphics.init file!", "Error!", MB_OK);
 			return 1;
 		}
@@ -1413,7 +1416,7 @@ bool readGraphicsInput()
 		initSetting.graphics.terrainTexture.autoColormap = true;
 		return 0;
 	}else{
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
 		MessageBox(0, doc.ErrorDesc(), "Error!", MB_OK);
         return true;
 	}
@@ -1444,13 +1447,13 @@ int main()
 
     try {
         const int result = real_main();
-        if (StartupProgress::active()) StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        if (StartupProgress::active()) StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
         return result;
     } catch (std::exception &e) {
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
         MessageBox(0, e.what(), "Error", MB_ICONEXCLAMATION | MB_OK);
     } catch (...) {
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
         MessageBox(0, "Unknown exception", "Error", MB_ICONEXCLAMATION | MB_OK);
     }
 
@@ -1462,12 +1465,12 @@ int CALLBACK WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     try {
         const int result = initializeSetting();
         if (!result) return main();
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
     } catch (const std::exception& e) {
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
         MessageBoxA(nullptr, e.what(), "Initialization error", MB_ICONEXCLAMATION | MB_OK);
     } catch (...) {
-        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled);
+        StartupProgress::finish(initSetting.initCMLName, false, initSetting.debugEnabled, initSetting.logPath);
         MessageBoxA(nullptr, "Unknown initialization error", "Error", MB_ICONEXCLAMATION | MB_OK);
     }
     return 1;

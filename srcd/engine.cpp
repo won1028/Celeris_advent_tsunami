@@ -670,28 +670,53 @@ namespace {
         }
     }
 
-    // Reserve all members of a result together, even for simultaneous runs.
-    std::string reserveGroup(const std::string& stem, const std::vector<std::string>& endings)
+    std::string resultDirectory()
     {
-        const auto slash = stem.find_last_of("/\\");
-        if (slash != std::string::npos) ensureOutputDirectory(stem.substr(0,slash));
+        if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
+            return initSetting.logPath;
+        const auto& path = initSetting.initCMLName;
+        return path.substr(0,path.find_last_of("/\\")+1) + "output";
+    }
+
+    // Reserve all members of a result together, even for simultaneous runs.
+    // The callback can vary the prefix of each field while sharing a suffix.
+    template<class Names>
+    std::vector<std::string> reservePaths(Names names)
+    {
         for (unsigned suffix = 0; ; ++suffix) {
-            const std::string base = suffix ? stem + "(" + std::to_string(suffix) + ")" : stem;
+            const auto paths = names(suffix);
+            const auto slash = paths.front().find_last_of("/\\");
+            if (slash != std::string::npos) ensureOutputDirectory(paths.front().substr(0,slash));
             std::vector<std::string> reserved;
             DWORD error = ERROR_SUCCESS;
-            for (const auto& ending : endings) {
-                const std::string path = base + ending;
+            for (const auto& path : paths) {
                 HANDLE handle = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                             FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (handle == INVALID_HANDLE_VALUE) { error = GetLastError(); break; }
                 CloseHandle(handle);
                 reserved.push_back(path);
             }
-            if (error == ERROR_SUCCESS) return base;
+            if (error == ERROR_SUCCESS) return paths;
             for (const auto& path : reserved) DeleteFileA(path.c_str());
             if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
-                throw std::runtime_error("Cannot create output: " + base + endings[reserved.size()]);
+                throw std::runtime_error("Cannot create output: " + paths[reserved.size()]);
         }
+    }
+
+    std::string numberedStem(const std::string& stem, unsigned suffix)
+    {
+        return suffix ? stem + "(" + std::to_string(suffix) + ")" : stem;
+    }
+
+    std::string reserveGroup(const std::string& stem, const std::vector<std::string>& endings)
+    {
+        const auto paths = reservePaths([&](unsigned suffix) {
+            const auto base = numberedStem(stem,suffix);
+            std::vector<std::string> result;
+            for (const auto& ending : endings) result.push_back(base+ending);
+            return result;
+        });
+        return paths.front().substr(0,paths.front().size()-endings.front().size());
     }
 
     std::string extensionOf(const std::string& path)
@@ -737,12 +762,6 @@ namespace {
               nx(physicalNx + 4 - 2 * offset),
               ny(physicalNy + 4 - 2 * offset) {}
     };
-
-    void cbfHeader(std::ostream& out, unsigned nx, unsigned ny)
-    {
-        out << "[nlon] " << nx << "\n[nlat] " << ny << "\n====================\n"
-            << std::setprecision(9);
-    }
 
     // Signed water-surface displacement; dry terrain is not a wave.
     float outputEta(float w, float bed)
@@ -845,15 +864,42 @@ namespace {
 
     std::string snapshotTimeTag(double time)
     {
-        // Use FP32-scale significant digits to avoid names such as
-        // 10.000000149s when dt is represented by a float.
+        if (!std::isfinite(time) || time < 0)
+            throw std::runtime_error("Invalid snapshot time");
+        // Round to FP32-scale significant digits, but always retain at least
+        // one fractional digit. Never use a dot or scientific notation.
+        const int digits = time == 0 ? 1 :
+            std::max(1,6-int(std::floor(std::log10(time))));
         std::ostringstream name;
         name.imbue(std::locale::classic());
-        name << std::setprecision(7) << time << 's';
-        return name.str();
+        name << std::fixed << std::setprecision(digits) << time;
+        std::string tag = name.str();
+        const auto dot = tag.find('.');
+        while (tag.size() > dot+2 && tag.back() == '0') tag.pop_back();
+        tag[dot] = 'p';
+        if (dot < 6) tag.insert(0,6-dot,'0');
+        return tag + 's';
     }
 
-    void writeMatrixCsv(const std::string& path, const std::string& role, int step,
+    // Matrix format shared by full, initial, regional and maximum outputs:
+    // 8-byte magic, uint32 nx/ny, float64 snapshot time, row-major float32 grid.
+    // Windows targets are little-endian. Write the header fields separately
+    // to avoid compiler-dependent padding.
+    void writeGridHeader(std::ostream& out, int nx, int ny, double time)
+    {
+        static_assert(sizeof(float)==4 && sizeof(double)==8,"Unexpected grid float format");
+        const std::uint32_t dims[] = {std::uint32_t(nx),std::uint32_t(ny)};
+        out.write("CELGRD01",8);
+        out.write(reinterpret_cast<const char*>(dims),sizeof dims);
+        out.write(reinterpret_cast<const char*>(&time),sizeof time);
+    }
+
+    void writeFloatRow(std::ostream& out, const std::vector<float>& row)
+    {
+        out.write(reinterpret_cast<const char*>(row.data()),row.size()*sizeof(float));
+    }
+
+    void writeMatrixBin(const std::string& path, const std::string& role, int step,
                         double time, float solverTime, const OutputGridView& grid, int nx, int ny,
                         const Point& lo, const Point& hi, bool huhv, bool regional)
     {
@@ -863,48 +909,57 @@ namespace {
 
         const auto stem = path.substr(0,path.size()-extensionOf(path).size());
         const auto base = runBase(role,stem,{".index.csv"});
-        const auto tag = "_" + snapshotTimeTag(time) + ".csv";
-        const std::string etaEnding = "_eta" + tag;
-        const std::string huEnding = "_hu" + tag;
-        const std::string hvEnding = "_hv" + tag;
-        std::vector<std::string> endings{etaEnding};
-        if (huhv) {
-            endings.push_back(huEnding);
-            endings.push_back(hvEnding);
-        }
-        // Reserve the whole snapshot together; never overwrite prior results
-        // (including collisions caused by rounding a filename's time label).
-        const auto snapshot = reserveGroup(base,endings);
-        const auto etaPath = snapshot + etaEnding;
-        const auto huPath = huhv ? snapshot + huEnding : std::string();
-        const auto hvPath = huhv ? snapshot + hvEnding : std::string();
+        const auto tag = "_t_" + snapshotTimeTag(time) + ".bin";
+        const auto directory = stem.substr(0,stem.find_last_of("/\\")+1);
+        // Full snapshots use eta/hu/hv directly; ranges prefix their name.
+        // Retain the index's run suffix without changing the time token.
+        const auto prefix = regional ? base+"_" : directory;
+        const auto runSuffix = regional ? std::string() : base.substr(stem.size());
+        const auto paths = reservePaths([&](unsigned suffix) {
+            auto fieldPath = [&](const std::string& field) {
+                return prefix + numberedStem(field+runSuffix,suffix) + tag;
+            };
+            std::vector<std::string> result{fieldPath("eta")};
+            if (huhv) {
+                result.push_back(fieldPath("hu"));
+                result.push_back(fieldPath("hv"));
+            }
+            return result;
+        });
+        const auto& etaPath = paths[0];
+        const auto huPath = huhv ? paths[1] : std::string();
+        const auto hvPath = huhv ? paths[2] : std::string();
 
-        std::ofstream eta(etaPath), hu, hv;
-        eta.imbue(std::locale::classic());
-        eta << std::setprecision(9);
+        std::ofstream eta(etaPath,std::ios::binary|std::ios::trunc), hu, hv;
         if (huhv) {
-            hu.open(huPath);
-            hv.open(hvPath);
-            hu.imbue(std::locale::classic());
-            hv.imbue(std::locale::classic());
-            hu << std::setprecision(9);
-            hv << std::setprecision(9);
+            hu.open(huPath,std::ios::binary|std::ios::trunc);
+            hv.open(hvPath,std::ios::binary|std::ios::trunc);
         }
         if (!eta || (huhv && (!hu || !hv)))
-            throw std::runtime_error("Cannot open matrix snapshot: " + snapshot);
+            throw std::runtime_error("Cannot open matrix snapshot: " + etaPath);
 
-        // Match CBF ordering: each row is one y, with x increasing across it.
-        // Pure numeric CSV: no coordinates, header, depth or trailing comma.
+        const int width=hi.x-lo.x+1,height=hi.y-lo.y+1;
+        writeGridHeader(eta,width,height,time);
+        if (huhv) {
+            writeGridHeader(hu,width,height,time);
+            writeGridHeader(hv,width,height,time);
+        }
+        std::vector<float> etaRow(width), huRow(huhv ? width : 0), hvRow(huhv ? width : 0);
+        // Match CBF ordering, using one contiguous float32 write per row.
         for (int j=lo.y; j<=hi.y; ++j) {
             for (int i=lo.x; i<=hi.x; ++i) {
                 const float* p = grid.cell(i,j);
                 const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
-                const char sep = i==hi.x ? '\n' : ',';
-                eta << outputEta(p[0],bed) << sep;
+                etaRow[i-lo.x] = outputEta(p[0],bed);
                 if (huhv) {
-                    hu << p[1] << sep;
-                    hv << p[2] << sep;
+                    huRow[i-lo.x] = p[1];
+                    hvRow[i-lo.x] = p[2];
                 }
+            }
+            writeFloatRow(eta,etaRow);
+            if (huhv) {
+                writeFloatRow(hu,huRow);
+                writeFloatRow(hv,hvRow);
             }
         }
         eta.close();
@@ -913,9 +968,9 @@ namespace {
             hv.close();
         }
         if (!eta || (huhv && (!hu || !hv)))
-            throw std::runtime_error("Cannot finish matrix snapshot: " + snapshot);
+            throw std::runtime_error("Cannot finish matrix snapshot: " + etaPath);
 
-        // One sidecar per run, with one row per completed set of CSVs.
+        // One sidecar per run, with one row per completed set of binary grids.
         const auto indexPath = base + ".index.csv";
         std::ofstream index(indexPath,std::ios::app|std::ios::ate);
         if (!index) throw std::runtime_error("Cannot open " + indexPath);
@@ -943,20 +998,20 @@ namespace {
         if (!index) throw std::runtime_error("Cannot finish " + indexPath);
     }
 
-    void writeFullCsv(const std::string& path, int step, double time, float solverTime,
-                      const OutputGridView& grid, int nx, int ny)
+    void writeFullBin(const std::string& path, int step, double time, float solverTime,
+                      const OutputGridView& grid, int nx, int ny, bool huhv)
     {
         const GridOutputExtent extent(nx,ny);
-        writeMatrixCsv(path,"full",step,time,solverTime,grid,nx,ny,
+        writeMatrixBin(path,"full",step,time,solverTime,grid,nx,ny,
                        Point(extent.offset,extent.offset),
                        Point(extent.offset+extent.nx-1,extent.offset+extent.ny-1),
-                       initSetting.fullDomainHuHv,false);
+                       huhv,false);
     }
 
-    void writeRangeCsv(const Range& range, int region, int step, double time, float solverTime,
+    void writeRangeBin(const Range& range, int region, int step, double time, float solverTime,
                        const OutputGridView& grid, int nx, int ny)
     {
-        writeMatrixCsv(range.name,"range"+std::to_string(region),step,time,solverTime,grid,nx,ny,
+        writeMatrixBin(range.name,"range"+std::to_string(region),step,time,solverTime,grid,nx,ny,
                        range.bottomLeft,range.topRight,initSetting.rangeHuHv,true);
     }
 
@@ -1067,11 +1122,11 @@ namespace {
 			const Range& range = rectangle(r);
             const auto path = rangePath(range);
             if (range.fullDomain) {
-                writeFullCsv(path,step,matrixTime,total_time,grid,nx,ny);
+                writeFullBin(path,step,matrixTime,total_time,grid,nx,ny,initSetting.fullDomainHuHv);
                 continue;
             }
             if (toml) {
-                writeRangeCsv(range,r,step,matrixTime,total_time,grid,nx,ny);
+                writeRangeBin(range,r,step,matrixTime,total_time,grid,nx,ny);
                 continue;
             }
             const auto fileName = logOutput("range" + std::to_string(r),path,toml);
@@ -1124,7 +1179,8 @@ namespace {
 		context->CopyResource(staging, tex);
 		MapTexture m(*context, *staging);
 
-		std::string fileName = initSetting.exePath + "/" + "debug.txt";
+		std::string fileName = resultDirectory() + "/debug.txt";
+        ensureOutputDirectory(resultDirectory());
 		std::ofstream myfile;
 		if (!myfile.is_open()){
 			myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -1209,10 +1265,8 @@ namespace {
 
     std::string faultDirectory()
     {
-        const auto& file = initSetting.initCMLName;
-        const std::string bin = file.substr(0,file.find_last_of("/\\")+1)+"bin";
-        if (!CreateDirectoryA(bin.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
-            throw std::runtime_error("Cannot create "+bin);
+        const std::string bin = resultDirectory()+"/bin";
+        ensureOutputDirectory(bin);
         for (unsigned n=0;;++n) {
             const std::string path = bin+"/"+initSetting.project_name+"_okada_"+std::to_string(n);
             if (CreateDirectoryA(path.c_str(),nullptr)) return path;
@@ -1373,6 +1427,9 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
     if (haveMaxWave || maxWaveDirty) dumpMaxWaveToFile();
     runPaths.clear();
     gaugeCsvStates.clear();
+    maxWavePath.clear();
+    maxDepthPath.clear();
+    ensureOutputDirectory(resultDirectory());
     haveMaxWave = false;
     maxWaveDirty = false;
     StartupProgress::Stage progress("Creating mesh vertices and indices...");
@@ -1449,13 +1506,8 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     const int nx_out = extent.nx;
     const int ny_out = extent.ny;
 
-    time_t timer = time(0);
-    struct tm* now = localtime(&timer);
-    std::ostringstream s;
-    s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday
-      << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
-
-    std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str(),{".cbf"}) + ".cbf";
+    const std::string stem = resultDirectory() + "/bathymetry_t_" + snapshotTimeTag(matrixOutputTime);
+    const std::string fileName = reserveGroup(stem,{".cbf"}) + ".cbf";
     std::ofstream myfile;
     if (!myfile.is_open()) {
         myfile.open(fileName.c_str(), std::ios::out);
@@ -1492,13 +1544,8 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
     MapTexture m(*context, *staging.get());
 
 
-	time_t timer = time(0);
-	struct tm * now = localtime(&timer);
-	std::ostringstream s;
-	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
-
-
-	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-inundation",{".txt"}) + ".txt";
+    const std::string stem = resultDirectory() + "/inundation_t_" + snapshotTimeTag(matrixOutputTime);
+    const std::string fileName = reserveGroup(stem,{".txt"}) + ".txt";
 	std::ofstream myfile;
 	if (!myfile.is_open()){
 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -1522,17 +1569,9 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 }
 
 namespace {
-std::string requestedMaxWaveBase()
-{
-    if (!initSetting.logPath.empty() && initSetting.logPath != "NA")
-        return initSetting.logPath + "/eta_max";
-    const std::string& path = initSetting.initCMLName;
-    return path.substr(0, path.find_last_of("/\\") + 1) + "eta_max";
-}
-
 std::string maxWaveBase()
 {
-    return runBase("max",requestedMaxWaveBase(),{".bin",".cbf","_h_at_max.cbf"});
+    return runBase("max",resultDirectory()+"/eta_max",{".index.csv"});
 }
 
 // Replace the last complete file only after the new file closes successfully.
@@ -1552,44 +1591,11 @@ public:
 // Save the final cold-start state after all t=0 sources have been added.
 void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
 {
-    const std::string maxBase = requestedMaxWaveBase();
-    const std::string stem = maxBase.substr(0, maxBase.find_last_of("/\\") + 1) + "eta_init";
-    const std::string base = runBase("initial_eta", stem, {".bin", ".cbf"});
-    PendingOutput binary(base + ".bin"), grid(base + ".cbf");
-    std::ofstream out(binary.temp, std::ios::binary | std::ios::trunc);
-    std::ofstream cbf(grid.temp);
-    if (!out || !cbf) throw std::runtime_error("Cannot open initial eta output: " + base);
-
-    const GridOutputExtent extent(nx, ny);
-    const std::uint32_t dims[2] = {static_cast<std::uint32_t>(extent.nx),
-                                   static_cast<std::uint32_t>(extent.ny)};
-    const float time = 0.0f;
-    out.write("CELINI01", 8);
-    out.write(reinterpret_cast<const char*>(dims), sizeof dims);
-    out.write(reinterpret_cast<const char*>(&time), sizeof time);
-    cbfHeader(cbf, dims[0], dims[1]);
-
-    std::vector<float> row(2 * size_t(extent.nx));
-    for (int j = 0; j < extent.ny; ++j) {
-        for (int i = 0; i < extent.nx; ++i) {
-            const size_t cell = size_t(j + extent.offset) * (nx + 4) + i + extent.offset;
-            const float w = ic[4 * cell];
-            const float bed = g_bottom[cell].BA;
-            const float h = std::max(0.0f, w - bed);
-            // Preserve the signed displacement on initially wet cells; do not
-            // confuse the elevation of dry terrain with a surface disturbance.
-            const float eta = outputEta(w,bed);
-            row[2 * i] = eta;
-            row[2 * i + 1] = h;
-            cbf << eta << (i + 1 == extent.nx ? '\n' : '\t');
-        }
-        out.write(reinterpret_cast<const char*>(row.data()), row.size() * sizeof(float));
-    }
-    out.close();
-    cbf.close();
-    if (!out || !cbf) throw std::runtime_error("Cannot finish initial eta output: " + base);
-    binary.publish();
-    grid.publish();
+    const auto path = initSetting.fullDomainOutput.empty()
+        ? resultDirectory()+"/output_full.bin" : initSetting.fullDomainOutput;
+    const OutputGridView grid{ic,size_t(nx+4)*4*sizeof(float)};
+    // Use exactly the full-domain eta schema and index, without initial hu/hv.
+    writeFullBin(path,0,0,0,grid,nx,ny,false);
 }
 
 void ShallowWaterEngine::accumulateMaxEta(int stateIndex)
@@ -1615,31 +1621,58 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
     D3D11_TEXTURE2D_DESC desc;
     peaks->GetDesc(&desc);
     const GridOutputExtent extent(int(desc.Width) - 4, int(desc.Height) - 4);
-    const std::uint32_t dims[2] = {static_cast<std::uint32_t>(extent.nx),
-                                   static_cast<std::uint32_t>(extent.ny)};
-    PendingOutput file(maxWaveBase() + ".bin");
-    std::ofstream out(file.temp, std::ios::binary | std::ios::trunc);
-    if (!out) throw std::runtime_error("Cannot open " + file.temp);
-    out.write("CELMAX02", 8);
-    out.write(reinterpret_cast<const char*>(dims), sizeof dims);
-    out.write(reinterpret_cast<const char*>(&total_time), sizeof total_time);
-    context->CopyResource(m_psFullSizeStagingTexture.get(), peaks);
-    {
-        MapTexture map(*context, *m_psFullSizeStagingTexture);
-        std::vector<float> row(2 * dims[0]);
-        for (UINT j = 0; j < dims[1]; ++j) {
-            const char* line = static_cast<const char*>(map.msr.pData) + size_t(j+extent.offset)*map.msr.RowPitch;
-            const float* src = reinterpret_cast<const float*>(line) + extent.offset*4;
-            for (UINT i = 0; i < dims[0]; ++i) {
-                row[2*i] = src[4*i];
-                row[2*i+1] = src[4*i+1];
+    const auto base = maxWaveBase();
+    const auto tag = "_t_" + snapshotTimeTag(matrixOutputTime) + ".bin";
+    const auto depthEnding = "_h_at_max" + tag;
+    const auto snapshot = reserveGroup(base,{tag,depthEnding});
+    const std::string nextMax = snapshot+tag, nextDepth = snapshot+depthEnding;
+    try {
+        PendingOutput peakFile(nextMax), depthFile(nextDepth), indexFile(base+".index.csv");
+        std::ofstream peak(peakFile.temp,std::ios::binary|std::ios::trunc);
+        std::ofstream depth(depthFile.temp,std::ios::binary|std::ios::trunc);
+        if (!peak || !depth) throw std::runtime_error("Cannot open maximum grid output");
+        writeGridHeader(peak,extent.nx,extent.ny,matrixOutputTime);
+        writeGridHeader(depth,extent.nx,extent.ny,matrixOutputTime);
+        context->CopyResource(m_psFullSizeStagingTexture.get(), peaks);
+        {
+            MapTexture map(*context, *m_psFullSizeStagingTexture);
+            const OutputGridView grid{map.msr.pData,map.msr.RowPitch};
+            std::vector<float> etaRow(extent.nx), depthRow(extent.nx);
+            for (int j=0; j<extent.ny; ++j) {
+                const float* src = grid.cell(extent.offset,j+extent.offset);
+                for (int i=0; i<extent.nx; ++i) {
+                    etaRow[i] = src[4*i];
+                    depthRow[i] = src[4*i+1];
+                }
+                writeFloatRow(peak,etaRow);
+                writeFloatRow(depth,depthRow);
             }
-            out.write(reinterpret_cast<const char*>(row.data()), row.size()*sizeof(float));
         }
+        peak.close(); depth.close();
+        if (!peak || !depth) throw std::runtime_error("Cannot finish maximum grid output");
+        // Index identifies the current complete cumulative checkpoint.
+        std::ofstream index(indexFile.temp,std::ios::trunc);
+        index.imbue(std::locale::classic());
+        index << "time,timestep,file,nx,ny,h_file,snapshot_time\n";
+        index << std::setprecision(17) << total_time << ',' << timestep_count-1 << ','
+              << csvField(nextMax) << ',' << extent.nx << ',' << extent.ny << ','
+              << csvField(nextDepth) << ',' << matrixOutputTime << '\n';
+        index.close();
+        if (!index) throw std::runtime_error("Cannot finish maximum grid index");
+        peakFile.publish();
+        depthFile.publish();
+        indexFile.publish();
+    } catch (...) {
+        DeleteFileA(nextMax.c_str());
+        DeleteFileA(nextDepth.c_str());
+        throw;
     }
-    out.close();
-    if (!out) throw std::runtime_error("Cannot finish " + file.temp);
-    file.publish();
+    // Keep only the latest checkpoint of this run, as before. Never remove
+    // files from a previous run; replace only after both new grids publish.
+    if (!maxWavePath.empty()) DeleteFileA(maxWavePath.c_str());
+    if (!maxDepthPath.empty()) DeleteFileA(maxDepthPath.c_str());
+    maxWavePath = nextMax;
+    maxDepthPath = nextDepth;
     haveMaxWave = true;
     maxWaveDirty = false;
     lastMaxWaveSave = GetTickCount64();
@@ -1648,42 +1681,8 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
 void ShallowWaterEngine::dumpMaxWaveToFile()
 {
     if (!haveMaxWave && !maxWaveDirty) return; // maximum output disabled
+    // Checkpoints are already in the final binary format; no CBF conversion.
     if (maxWaveDirty) writeMaxWaveCheckpoint();
-
-    const std::string base = maxWaveBase();
-    std::ifstream in(base + ".bin", std::ios::binary);
-    char magic[8];
-    std::uint32_t dims[2];
-    float savedTime;
-    in.read(magic, sizeof magic);
-    in.read(reinterpret_cast<char*>(dims), sizeof dims);
-    in.read(reinterpret_cast<char*>(&savedTime), sizeof savedTime);
-    D3D11_TEXTURE2D_DESC desc;
-    m_psSimTexture[TEMPT_STATE].get()->GetDesc(&desc);
-    const GridOutputExtent extent(int(desc.Width) - 4, int(desc.Height) - 4);
-    if (!in || std::memcmp(magic, "CELMAX02", 8) ||
-        dims[0] != static_cast<std::uint32_t>(extent.nx) ||
-        dims[1] != static_cast<std::uint32_t>(extent.ny) || savedTime != total_time)
-        throw std::runtime_error("Invalid max-wave checkpoint: " + base + ".bin");
-
-    PendingOutput peakFile(base + ".cbf"), depthFile(base + "_h_at_max.cbf");
-    std::ofstream peak(peakFile.temp), depth(depthFile.temp);
-    cbfHeader(peak,dims[0],dims[1]);
-    cbfHeader(depth,dims[0],dims[1]);
-    std::vector<float> row(2*dims[0]);
-    for (UINT j = 0; j < dims[1]; ++j) {
-        if (!in.read(reinterpret_cast<char*>(row.data()), row.size()*sizeof(float)))
-            throw std::runtime_error("Truncated max-wave checkpoint: " + base + ".bin");
-        for (UINT i = 0; i < dims[0]; ++i) {
-            const char sep = i+1 == dims[0] ? '\n' : '\t';
-            peak << row[2*i] << sep;
-            depth << row[2*i+1] << sep;
-        }
-    }
-    peak.close(); depth.close();
-    if (!peak || !depth) throw std::runtime_error("Cannot finish max-wave CBF: " + base);
-    peakFile.publish();
-    depthFile.publish();
 }
 
 void ShallowWaterEngine::newTerrainSettings()
@@ -1822,7 +1821,7 @@ void ShallowWaterEngine::timestep()
 	*/
 	//timer->sleepMsec(1000.0f*myDelay);
 
-    // Initial full/range matrices were written directly from the CPU state.
+    // Initial eta/range grids were written directly from the CPU state if enabled.
     // Gauges are resolved/placed after initialization, so keep their t=0 readback.
     if (timestep_count == 1 && total_time == 0 && initSetting.tomlCase && initSetting.doLog) {
         st_DumpToFile(context,m_psFullSizeStagingTexture.get(),m_psSimTexture[sim_idx].get(),
@@ -3549,13 +3548,9 @@ std::string ShallowWaterEngine::saveCaptureJpeg(ID3D11RenderTargetView* rtv, UIN
         CopyCaptureBgr(static_cast<const BYTE*>(mapped.msr.pData),mapped.msr.RowPitch,
                        width,height,rgba,bgr.data());
     }
-    const std::string directory = (initSetting.logPath.empty() || initSetting.logPath == "NA")
-        ? initSetting.initCMLName.substr(0,initSetting.initCMLName.find_last_of("/\\")+1)
-        : initSetting.logPath + "/";
-    std::ostringstream stem;
-    stem << directory << "captures/" << (domain ? "domain_t" : "screen_t")
-         << std::fixed << std::setprecision(3) << total_time << "s";
-    const std::string path = reserveGroup(stem.str(),{".jpg"})+".jpg";
+    const std::string stem = resultDirectory() + "/captures/" +
+        (domain ? "domain_t_" : "screen_t_") + snapshotTimeTag(matrixOutputTime);
+    const std::string path = reserveGroup(stem,{".jpg"})+".jpg";
     try {
         WriteCaptureJpeg(path,width,height,bgr);
     } catch (...) {
@@ -4457,15 +4452,13 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 	fileIn.close();
 
-    // Write t=0 directly from the finished CPU state, before uploading it or
-    // repurposing ic for eta_max. This avoids a redundant full GPU readback.
-    if (initSetting.tomlCase && (initSetting.fullDomainLog || initSetting.countOfRanges>0)) {
-        progress.next("Writing initial full/range matrix CSVs (CPU)...");
+    // Only eta_init writes the initial full-domain state. Regional outputs
+    // retain their independent t=0 snapshot directly from the CPU state.
+    if (initSetting.tomlCase && initSetting.countOfRanges>0) {
+        progress.next("Writing initial range binary grids (CPU)...");
         const OutputGridView grid{&ic[0],size_t(nx+4)*4*sizeof(float)};
         for (int r=0; r<initSetting.countOfRanges; ++r)
-            writeRangeCsv(initSetting.logRange[r],r,0,0,0,grid,nx,ny);
-        if (initSetting.fullDomainLog)
-            writeFullCsv(initSetting.fullDomainOutput,0,0,0,grid,nx,ny);
+            writeRangeBin(initSetting.logRange[r],r,0,0,0,grid,nx,ny);
     }
 
     // Record the actual initial state before any solver step modifies it.
@@ -5289,7 +5282,7 @@ std::string ShallowWaterEngine::generateSpectrumWaves(IrregularWaveSpectrumSetti
 	s << now->tm_year + 1900 << "-" << now->tm_mon + 1 << "-" << now->tm_mday << " " << now->tm_hour << "-" << now->tm_min << "-" << now->tm_sec;
 
 
-	std::string fileName = reserveGroup(initSetting.logPath + "/" + s.str() + "-Irr" + boundarySide,{".txt"}) + ".txt";
+	std::string fileName = reserveGroup(resultDirectory() + "/" + s.str() + "-Irr" + boundarySide,{".txt"}) + ".txt";
 	std::ofstream myfile;
 	if (!myfile.is_open()){
 		myfile.open (fileName.c_str(),std::ios::out | std::ios::app);
@@ -6165,10 +6158,7 @@ bool ShallowWaterEngine::addGaugeAtPixel(int mouse_x, int mouse_y)
     } while (std::find(initSetting.gaugeNames.begin(),initSetting.gaugeNames.end(),name) != initSetting.gaugeNames.end());
 
     if (!initSetting.tomlCase && initSetting.interactiveGaugeOutput.empty()) {
-        const std::string directory = (initSetting.logPath.empty() || initSetting.logPath == "NA")
-            ? initSetting.initCMLName.substr(0, initSetting.initCMLName.find_last_of("/\\")+1)
-            : initSetting.logPath + "/";
-        initSetting.interactiveGaugeOutput = directory + "gauges_ts.csv";
+        initSetting.interactiveGaugeOutput = resultDirectory() + "/gauges_ts.csv";
     }
     initSetting.logGauges[id] = Point(j,i);
     if (initSetting.gaugesAreGeo) initSetting.logGaugeLonLat[id] = GeoPoint(lon,lat);

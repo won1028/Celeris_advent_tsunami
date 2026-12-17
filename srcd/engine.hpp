@@ -342,6 +342,7 @@ private:
 	float old_old_timestep;
     void writeMaxWaveCheckpoint();
     bool haveMaxWave = false, maxWaveDirty = false;
+    std::string maxWavePath, maxDepthPath;
     ULONGLONG lastMaxWaveSave = 0;
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_gaugeStaging;
     float total_time;

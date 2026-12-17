@@ -9,7 +9,8 @@ namespace StartupProgress {
     void begin() noexcept;
     bool active() noexcept;
     // The window and timers always run; saveCsv controls writing the report.
-    void finish(const std::string& casePath, bool completed, bool saveCsv) noexcept;
+    void finish(const std::string& casePath, bool completed, bool saveCsv,
+                const std::string& outputDirectory = "") noexcept;
     std::string reportPath();
 
     // Scopes may run concurrently (terrain reconstruction and Okada maps).

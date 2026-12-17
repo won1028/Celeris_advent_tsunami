@@ -184,6 +184,21 @@ namespace {
         return result + '"';
     }
 
+    bool ensureReportDirectory(const std::string& directory) {
+        if (directory.empty()) return false;
+        const DWORD attrs = GetFileAttributesA(directory.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES) return (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const auto slash = directory.find_last_of("/\\");
+        if (slash != std::string::npos && slash > 0) {
+            const auto parent = directory.substr(0,slash);
+            if ((parent.size()!=2 || parent[1]!=':') && !ensureReportDirectory(parent))
+                return false;
+        }
+        if (CreateDirectoryA(directory.c_str(),nullptr)) return true;
+        const DWORD actual = GetFileAttributesA(directory.c_str());
+        return actual != INVALID_FILE_ATTRIBUTES && (actual & FILE_ATTRIBUTE_DIRECTORY);
+    }
+
     std::string writeUniqueReport(const std::string& directory, const std::string& contents) {
         for (unsigned suffix = 0; suffix < 10000; ++suffix) {
             const std::string path = directory + "startup_timing" +
@@ -275,7 +290,8 @@ void Stage::finish() noexcept {
     generation_ = 0;
 }
 
-void finish(const std::string& casePath, bool completed, bool saveCsv) noexcept {
+void finish(const std::string& casePath, bool completed, bool saveCsv,
+            const std::string& outputDirectory) noexcept {
     auto& s = state();
     if (!s.running.exchange(false)) return;
     const auto end = Clock::now();
@@ -302,8 +318,14 @@ void finish(const std::string& casePath, bool completed, bool saveCsv) noexcept 
             csv << "TOTAL,0," << total << ',' << total << ',' << (completed ? "completed" : "failed") << "\r\n";
         }
         if (s.windowThread.joinable()) s.windowThread.join();
-        const std::string directory = casePath.substr(0, casePath.find_last_of("/\\") + 1);
-        std::string path = writeUniqueReport(directory, csv.str());
+        std::string directory = outputDirectory.empty() || outputDirectory == "NA"
+            ? casePath.substr(0, casePath.find_last_of("/\\") + 1) + "output"
+            : outputDirectory;
+        while (directory.size() > 1 && (directory.back() == '/' || directory.back() == '\\') &&
+               !(directory.size()==3 && directory[1]==':'))
+            directory.pop_back();
+        std::string path;
+        if (ensureReportDirectory(directory)) path = writeUniqueReport(directory + "/", csv.str());
         if (path.empty()) {
             char temp[MAX_PATH] = {};
             const DWORD length = GetTempPathA(MAX_PATH, temp);

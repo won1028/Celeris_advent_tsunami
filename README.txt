@@ -99,7 +99,7 @@ conditions (e.g. periodic exchange or sponge damping).
   due at the same step are summed before application. A hot start supplies
   its own water state and skips the fault schedule.
   To compare ports, run the same cold case twice with backend = "cpu" and
-  "gpu". Use [eta_init] enabled = true and [output.full] enabled = true,
+  "gpu". Use [output.eta_init] enabled = true and [output.full] enabled = true,
   log_step = 1, and separate output directories or run suffixes. Step 0 is
   the state entering the first solver step and step 1 is its completed output.
   Run python tools/compare_okada.py CPU_BASE GPU_BASE with output_full
@@ -107,7 +107,7 @@ conditions (e.g. periodic exchange or sponge damping).
 * boundary.west/east/south/north: type, sea_level_m, width_cells. SineWave
   uses amplitude_m, period_s, direction_deg. IrregularWaves and
   UniformTimeSeries take a file path in the file key.
-* gauges: locations_file has the columns "Gauge Name", "lon", "lat".
+* output.gauges: locations_file has the columns "Gauge Name", "lon", "lat".
   CSV columns are matched by header, and may be reordered. Quoted names
   can contain commas or doubled quotes. A record occupies one line.
   enabled = true and log_step select recording. gauges_ts.csv has header
@@ -125,12 +125,12 @@ conditions (e.g. periodic exchange or sponge damping).
   row_count,nx,ny. first_data_row is zero-based, excluding the CSV header.
   Old output_file keys for full-domain and gauge output are accepted but
   ignored; the new filenames are fixed.
-* [eta_init] enabled = true (default) writes eta_init.cbf and eta_init.bin
+* [output.eta_init] enabled = true (default) writes eta_init.cbf and eta_init.bin
   at zero seconds for every initial condition, not just Okada. All zero-time
   faults have already been applied. The CBF stores signed displacement
   relative to still water (dry terrain is zero). The binary uses CELINI01,
   uint32 nx, ny, float32 time=0, then interleaved float32 eta and water depth.
-* [eta_max] enabled = true (default) writes eta_max.bin (rolling checkpoint),
+* [output.eta_max] enabled = true (default) writes eta_max.bin (rolling checkpoint),
   eta_max.cbf (signed maximum eta) and eta_max_h_at_max.cbf (depth at that
   maximum). The GPU accumulation includes t=0 and every completed step,
   including boundary effects and timed ruptures, regardless of log_step.
@@ -184,18 +184,19 @@ Additional CML-to-TOML settings
   direction_deg, x_m, y_m and optional length_m (CML default 1e30).
 * Instead of a fault CSV, repeat [[deform.faults]] using the same
   keys as the CSV header. Keep deform.enabled = true to activate Okada.
-* gauges.coordinates = "grid" reads CSV columns "Gauge Name", "i", "j".
+* output.gauges.coordinates = "grid" reads CSV columns "Gauge Name", "i", "j".
   i is the x/column and j the y/row; both include two leading ghost cells.
   A legacy grid gauge tuple (j,i) thus becomes CSV columns i,j in reverse
-  order. Alternatively omit locations_file and repeat [[gauges.stations]]
+  order. Alternatively omit locations_file and repeat [[output.gauges.stations]]
   with name and either i,j or lon,lat. Geographic TOML stations must
   lie within the CBF extent. Omitting name gives G1, G2, etc.
 * logData doLog -> output.enabled (default true), the master switch for
-  gauges, ranges, full-domain dumps and their time axes.
+  gauges, ranges, full-domain dumps and their time axes. It does not override
+  output.eta_init.enabled or output.eta_max.enabled.
 * logPath -> output.directory. timeAxis filename -> output.time_axis_prefix
   (omit .txt). The optional shared model/elapsed time axes are written at
-  output.ranges.log_step, defaulting to gauges.log_step. Keep the same
-  step for output.full, gauges and ranges to reproduce one CML cadence.
+  output.ranges.log_step, defaulting to output.gauges.log_step. Keep the same
+  step for output.full, output.gauges and output.ranges to reproduce one CML cadence.
 * For each geographic range, add [[output.ranges.regions]] with output_file
   (e.g. "sokcho.cbf"), lon_min, lon_max, lat_min and lat_max in degrees.
   The selected cells are physical grid centres inside the inclusive bounds.
@@ -208,6 +209,8 @@ Additional CML-to-TOML settings
   x_max, y_min, y_max are also accepted as inclusive physical texture indices
   (2 through nx+1 or ny+1). Legacy domain.hot_start_file, [full_domain] and
   [[output.ranges]] with output.range_log_step remain supported.
+* Legacy top-level [gauges], [eta_init] and [eta_max] remain supported.
+  Do not specify both the legacy and grouped table for the same output.
 * In [graphics], drylandDepthOfInundation maps to inundation_auto,
   show_inundation, inundation_depth_m, inundation_max_m.
   Legacy optics keys are ambient, sun_altitude_deg, sun_azimuth_deg,
@@ -224,11 +227,32 @@ Example additions to a control.toml (illustrative values):
 
     [output]
     directory = "."
-    time_axis_prefix = "time_axis"
+    # time_axis_prefix = "time_axis"  # Optional shared time-axis files
+
+    # output_full.csv
+    [output.full]
+    enabled = false
+    huhv = true
+    log_step = 1000
+
+    # eta_init.cbf
+    [output.eta_init]
+    enabled = false
+
+    # eta_max.cbf
+    [output.eta_max]
+    enabled = false
+
+    # gauges_ts.csv
+    [output.gauges]
+    enabled = false
+    locations_file = "gauge_locations.csv"
+    coordinates = "lonlat"
+    log_step = 10
 
     [output.ranges]
-    enabled = true
-    log_step = 10
+    enabled = false
+    log_step = 100
 
     [[output.ranges.regions]]
     output_file = "sokcho.cbf"
@@ -236,6 +260,13 @@ Example additions to a control.toml (illustrative values):
     lon_max = 129.0
     lat_min = 38.0
     lat_max = 38.5
+
+    [[output.ranges.regions]]
+    output_file = "gangneung.cbf"
+    lon_min = 128.8
+    lon_max = 129.3
+    lat_min = 37.5
+    lat_max = 38.0
 
 
 Running a prebuilt executable
@@ -266,7 +297,7 @@ Gauges shows yellow triangles with black outlines on the map at sea level.
 Hover a station to identify its row, or click a column heading to sort.
 Click Add Gauge, then left-click the map once per new station (Gauge_new_1,
 Gauge_new_2, ...). Cancel gauge placement to stop. Recording starts immediately
-and continues at gauges.log_step; existing TOML CSV rows are padded with empty
+and continues at output.gauges.log_step; existing TOML CSV rows are padded with empty
 cells before the new station's first sample. Legacy CML writes interactive
 stations to gauges_ts.csv separately from its original text output.
 Visual Options edits the unlit terrain and water display. Output requests

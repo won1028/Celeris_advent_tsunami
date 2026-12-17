@@ -303,10 +303,23 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     boundary(c,file,"east",s.eastBoundary,s.eastIrrWaveFileName);
     boundary(c,file,"south",s.southBoundary,s.southIrrWaveFileName);
     boundary(c,file,"north",s.northBoundary,s.northIrrWaveFileName);
-    auto gauges=c.str("gauges.locations_file");
+    // Keep all output controls under [output], while accepting older TOML
+    // section names. Reject mixed definitions for the same output.
+    auto outputSection = [&](const std::string& section, const std::string& legacy) {
+        const std::string grouped = "output." + section;
+        const bool hasGrouped = c.table->contains_qualified(grouped);
+        require(!hasGrouped || !c.table->contains(legacy),
+                "Choose [" + grouped + "] or [" + legacy + "]");
+        const std::string key = hasGrouped ? grouped : legacy;
+        require(!c.table->contains_qualified(key) || bool(c.table->get_table_qualified(key)),
+                "Expected [" + key + "]");
+        return key + ".";
+    };
+    const std::string gauge = outputSection("gauges", "gauges");
+    auto gauges=c.str(gauge+"locations_file");
     const bool loggingEnabled = c.value("output.enabled", true);
-    s.doLog=c.value("gauges.enabled",false);
-    s.logStep=c.integer("gauges.log_step",100,1,2147483647);
+    s.doLog=c.value(gauge+"enabled",false);
+    s.logStep=c.integer(gauge+"log_step",100,1,2147483647);
     s.logPath = resolve(file, c.str("output.directory", "."));
     const std::string outputBase = s.logPath + "/";
     auto timeAxis = c.str("output.time_axis_prefix");
@@ -347,11 +360,11 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     if (groupedRanges && rangesEnabled && loggingEnabled)
         require(s.countOfRanges > 0, "Enabled range output requires [[output.ranges.regions]]");
     if (!rangesEnabled) s.countOfRanges = 0;
-    c.str("gauges.output_file"); // accept old TOML key; output name is fixed
+    c.str(gauge+"output_file"); // accept old TOML key; output name is fixed
     s.gaugeOutput=resolve(outputBase,"gauges_ts.csv");
     s.gaugesFilename=s.gaugeOutput;
-    const auto coords = c.str("gauges.coordinates","lonlat");
-    require(coords=="lonlat" || coords=="grid", "gauges.coordinates must be lonlat or grid");
+    const auto coords = c.str(gauge+"coordinates","lonlat");
+    require(coords=="lonlat" || coords=="grid", gauge+"coordinates must be lonlat or grid");
     // Keep stations available for display even when recording is disabled.
     // A missing CSV is only an error when recording is enabled.
     if(!gauges.empty() && ((s.doLog && loggingEnabled) || bool(std::ifstream(resolve(file,gauges))))) {
@@ -375,8 +388,8 @@ void readTomlCase(const std::string& file, InitSetting& s) {
             s.gaugeNames.push_back(name);
         });
     }
-    c.records("gauges.stations", [&](Config& row) {
-        require(gauges.empty(), "Choose locations_file or [[gauges.stations]]");
+    c.records(gauge+"stations", [&](Config& row) {
+        require(gauges.empty(), "Choose locations_file or [[" + gauge + "stations]]");
         require(s.countOfGauges<InitSetting::MAX_NUM_GAUGE, "Too many gauges");
         const int id=s.countOfGauges++;
         auto name=row.str("name","G"+std::to_string(id+1));
@@ -395,9 +408,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     });
     s.doLog = s.doLog && loggingEnabled;
     // An empty station list is valid: gauges can be placed during the run.
-    const bool groupedFull = c.table->contains_qualified("output.full");
-    require(!groupedFull || !c.table->contains("full_domain"), "Choose [output.full] or [full_domain]");
-    const std::string full = groupedFull ? "output.full." : "full_domain.";
+    const std::string full = outputSection("full", "full_domain");
     s.fullDomainLog=c.value(full+"enabled",false) && loggingEnabled;
     if (!loggingEnabled) {
         s.countOfRanges = 0;
@@ -407,8 +418,8 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     s.fullDomainHuHv=c.value(full+"huhv",true);
     c.str(full+"output_file"); // accept old TOML key; output name is fixed
     s.fullDomainOutput=resolve(outputBase,"output_full.csv");
-    s.saveInitialEta=c.value("eta_init.enabled",true);
-    s.saveMaxWave=c.value("eta_max.enabled",true);
+    s.saveInitialEta=c.value(outputSection("eta_init", "eta_init")+"enabled",true);
+    s.saveMaxWave=c.value(outputSection("eta_max", "eta_max")+"enabled",true);
     auto& v=s.graphics;
     v.verticalScale=c.number("graphics.vertical_scale",v.verticalScale);
     v.gridOn=c.value("graphics.show_grid",v.gridOn);

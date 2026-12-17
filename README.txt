@@ -148,6 +148,11 @@ conditions (e.g. periodic exchange or sponge damping).
   legacy CML cases also use the loading window without a timing CSV.
   Closing the loading window with X exits the application immediately.
 * graphics and camera: see the example for colormap and grid settings.
+  The simulation viewport has a draggable, resizable Colorbars window.
+  Surface and terrain legends share aligned quartile ticks, update with the
+  active display limits and reuse the renderer's palette textures. Terrain
+  uses the same sea-level-centered color mapping as the terrain shader.
+  The legend remains on the simulation viewport when controls are detached.
   For a manual camera set camera.auto = false and specify x, y, z, pitch,
   yaw (angles in radians) and fov_deg.
   

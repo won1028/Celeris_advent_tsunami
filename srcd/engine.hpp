@@ -90,6 +90,10 @@ public:
     // render a frame to the given render target
     void render(ID3D11RenderTargetView *rtv);
 
+    // Borrow the exact shader-resource views used by the map renderer.
+    const ID3D11ShaderResourceView* surfaceColormapView() const { return m_psColormapTextureView.get(); }
+    const ID3D11ShaderResourceView* terrainColormapView() const { return m_psGrassTextureView.get(); }
+
 
     // mouse picking
     bool mousePick(int mouse_x, int mouse_y,

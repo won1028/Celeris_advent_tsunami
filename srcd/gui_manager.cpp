@@ -50,6 +50,7 @@
 #include "backends/imgui_impl_dx11.h"
 #include <commctrl.h>
 #include <cmath>
+#include <cfloat>
 #include <cstring>
 #include <stdexcept>
 
@@ -63,6 +64,16 @@ LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
         return 0;
     }
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+// The map legend has its own context only while the controls are detached.
+LRESULT CALLBACK ColorbarWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data)
+{
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(reinterpret_cast<ImGuiContext*>(data));
+    const LRESULT handled = ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp);
+    ImGui::SetCurrentContext(previous);
+    if (handled) return 1;
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
     void SetupFlatPlane()
@@ -162,6 +173,7 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
 
 GuiManager::~GuiManager()
 {
+    destroyColorbarContext();
     RemoveWindowSubclass(popup ? popup : hwnd, GuiWindowProc, 1);
     if (popup) DestroyWindow(popup);
     ImGui_ImplDX11_Shutdown();
@@ -208,6 +220,7 @@ void GuiManager::changePanelHost()
         }
     }
     HWND old = popup ? popup : hwnd;
+    if (popup) destroyColorbarContext();
     RemoveWindowSubclass(old, GuiWindowProc, 1);
     ImGui_ImplWin32_Shutdown();
     ImGui::GetIO().ClearInputKeys();
@@ -224,8 +237,58 @@ void GuiManager::changePanelHost()
         SetFocus(hwnd);
     } else {
         popup = next;
+        createColorbarContext();
         ShowWindow(popup, SW_SHOWNORMAL);
     }
+    colorbarReposition = true;
+}
+
+void GuiManager::createColorbarContext()
+{
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    const ImGuiStyle panelStyle = ImGui::GetStyle();
+    colorbarContext = ImGui::CreateContext();
+    ImGui::SetCurrentContext(colorbarContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    char windowsDir[MAX_PATH] = {};
+    const UINT pathLength = GetWindowsDirectoryA(windowsDir, MAX_PATH);
+    if (pathLength && pathLength < MAX_PATH) {
+        const std::string font = std::string(windowsDir) + "/Fonts/segoeui.ttf";
+        if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES)
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 20.0f);
+    }
+    if (ImGui::GetIO().Fonts->Fonts.empty()) {
+        ImFontConfig fallback;
+        fallback.SizePixels = 20.0f;
+        ImGui::GetIO().Fonts->AddFontDefault(&fallback);
+    }
+    // Match the attached context's title bar and light background.
+    ImGui::GetStyle() = panelStyle;
+    const bool win32 = ImGui_ImplWin32_Init(hwnd);
+    const bool dx11 = win32 && ImGui_ImplDX11_Init(device, context);
+    if (!dx11 || !SetWindowSubclass(hwnd, ColorbarWindowProc, 1,
+                                    reinterpret_cast<DWORD_PTR>(colorbarContext))) {
+        if (dx11) ImGui_ImplDX11_Shutdown();
+        if (win32) ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext(colorbarContext);
+        colorbarContext = nullptr;
+        ImGui::SetCurrentContext(previous);
+        throw std::runtime_error("Could not initialize the simulation colorbar overlay.");
+    }
+    ImGui::SetCurrentContext(previous);
+}
+
+void GuiManager::destroyColorbarContext()
+{
+    if (!colorbarContext) return;
+    RemoveWindowSubclass(hwnd, ColorbarWindowProc, 1);
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(colorbarContext);
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext(colorbarContext);
+    colorbarContext = nullptr;
+    ImGui::SetCurrentContext(previous);
 }
 
 void GuiManager::resizePopup()
@@ -251,7 +314,23 @@ bool GuiManager::mapCursor(POINT& pixel) const
 }
 
 bool GuiManager::capturesKeyboard() const { return !popup && ImGui::GetIO().WantCaptureKeyboard; }
-bool GuiManager::capturesMouse() const { return !popup && ImGui::GetIO().WantCaptureMouse; }
+bool GuiManager::capturesMouse() const
+{
+    // Immediate screen-space hit test also protects the first click on a legend
+    // from the camera and the Add Gauge mouse tool.
+    POINT p = {};
+    if (colorbarVisible && GetCursorPos(&p) && ScreenToClient(hwnd, &p) &&
+        p.x >= colorbarX-5 && p.x <= colorbarX+colorbarWidth+5 &&
+        p.y >= colorbarY-5 && p.y <= colorbarY+colorbarHeight+5)
+        return true;
+    if (!popup) return ImGui::GetIO().WantCaptureMouse;
+    if (!colorbarContext) return false;
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(colorbarContext);
+    const bool capture = ImGui::GetIO().WantCaptureMouse;
+    ImGui::SetCurrentContext(previous);
+    return capture;
+}
 
 bool GuiManager::getCameraReset(float& x, float& y, float& z, float& pitch, float& yaw)
 {
@@ -456,6 +535,133 @@ void DrawSetting(Setting& s)
     ImGui::PopID();
 }
 
+
+constexpr float ColorbarBaseWidth = 420.0f;
+constexpr float ColorbarBaseHeight = 184.0f;
+constexpr float ColorbarBaseFont = 12.0f;
+
+float clampBar(float v, float lo, float hi)
+{
+    return std::max(lo, std::min(v, hi));
+}
+
+// Match graphics.fx: interpolate in scalar space, not in the bitmap's
+// texture coordinates. Split out the clamped ends to preserve their colors.
+void DrawPaletteSpan(ImDrawList* draw, ImTextureID texture,
+                     float x0, float x1, float top, float bottom,
+                     float u0, float u1)
+{
+    if (x1 <= x0) return;
+    float t[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+    int n = 2;
+    if (u1 != u0) {
+        for (float limit : {0.01f, 0.99f}) {
+            const float cross = (limit-u0)/(u1-u0);
+            if (cross > 0.0f && cross < 1.0f) t[n++] = cross;
+        }
+    }
+    std::sort(t, t+n);
+    for (int i=0; i<n-1; ++i) {
+        const float a = t[i], b = t[i+1];
+        draw->AddImage(texture, ImVec2(x0+(x1-x0)*a,top),
+            ImVec2(x0+(x1-x0)*b,bottom),
+            ImVec2(clampBar(u0+(u1-u0)*a,0.01f,0.99f),0.5f),
+            ImVec2(clampBar(u0+(u1-u0)*b,0.01f,0.99f),0.5f));
+    }
+}
+
+float TerrainPaletteU(float value, float lo, float hi)
+{
+    return value <= 0.0f ? 0.5f*(value-lo)/(0.0001f-lo)
+                         : 0.5f+0.5f*value/(hi+0.0001f);
+}
+
+void DrawTerrainPalette(ImDrawList* draw, ImTextureID texture,
+                        float left, float right, float top, float bottom,
+                        float lo, float hi)
+{
+    // Elevations below and above sea level each use half of the palette.
+    // The zero elevation position on the numeric bar is (0-lo)/(hi-lo).
+    if (lo < 0.0f && hi > 0.0f) {
+        const float zeroX = left+(right-left)*(-lo)/(hi-lo);
+        DrawPaletteSpan(draw, texture, left, zeroX, top, bottom,
+            TerrainPaletteU(lo,lo,hi), TerrainPaletteU(0.0f,lo,hi));
+        DrawPaletteSpan(draw, texture, zeroX, right, top, bottom,
+            0.5f, TerrainPaletteU(hi,lo,hi));
+    } else {
+        DrawPaletteSpan(draw, texture, left, right, top, bottom,
+            TerrainPaletteU(lo,lo,hi), TerrainPaletteU(hi,lo,hi));
+    }
+}
+
+const char* SurfaceColorbarTitle(int variable)
+{
+    switch (variable) {
+    case 1: return "East velocity (m/s)";
+    case 2: return "North velocity (m/s)";
+    case 3: return "Speed (m/s)";
+    case 4: return "Vorticity (1/s)";
+    case 5: return "Maximum surface elevation (m)";
+    default: return "Surface Water level (m)";
+    }
+}
+
+void FormatColorbarTick(char (&label)[64], double value)
+{
+    // Avoid negative zero when a small negative number rounds to two decimals.
+    std::snprintf(label, sizeof(label), "%.2f", std::abs(value) < 0.005 ? 0.0 : value);
+}
+
+float MaxTickLabelWidth(ImFont* font,float fontSize,float lo,float hi)
+{
+    float widest = 0.0f;
+    for (int i=0; i<5; ++i) {
+        char label[64];
+        FormatColorbarTick(label,double(lo)+(double(hi)-double(lo))*i/4.0);
+        widest = std::max(widest,font->CalcTextSizeA(fontSize,FLT_MAX,0,label).x);
+    }
+    return widest;
+}
+
+void DrawColorbarRow(ImDrawList* draw, ImFont* font, float fontSize,
+                     ImVec2 origin, float width, float rowHeight, float margin,
+                     const char* title, const ID3D11ShaderResourceView* texture,
+                     float lo, float hi, bool terrain, const char* inactive)
+{
+    const ImU32 ink = IM_COL32(25,25,25,255);
+    char labels[5][64];
+    for (int i=0; i<5; ++i)
+        FormatColorbarTick(labels[i], double(lo)+(double(hi)-double(lo))*i/4.0);
+
+    // The shared margin aligns the two bars and keeps their end labels inside.
+    const float left = origin.x+margin, right = origin.x+width-margin;
+    const float gap = fontSize*0.25f, tick = fontSize*0.4f;
+    const float top = origin.y+fontSize+gap;
+    const float bottom = top+std::max(2.0f, rowHeight-2.0f*fontSize-tick-4.0f*gap);
+    const ImVec2 titleSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0, title);
+    draw->AddText(font,fontSize,ImVec2(origin.x+(width-titleSize.x)*0.5f,origin.y),ink,title);
+    if (texture && !inactive) {
+        const ImTextureID id = reinterpret_cast<ImTextureID>(texture);
+        if (terrain)
+            DrawTerrainPalette(draw,id,left,right,top,bottom,lo,hi);
+        else
+            DrawPaletteSpan(draw,id,left,right,top,bottom,
+                lo == hi ? 0.5f : 0.0f,lo == hi ? 0.5f : 1.0f);
+    } else {
+        const char* message = inactive ? inactive : "Colormap unavailable";
+        draw->AddRectFilled(ImVec2(left,top),ImVec2(right,bottom),IM_COL32(235,235,235,255));
+        const ImVec2 sz = font->CalcTextSizeA(fontSize,FLT_MAX,0,message);
+        draw->AddText(font,fontSize,ImVec2((left+right-sz.x)*0.5f,(top+bottom-sz.y)*0.5f),ink,message);
+    }
+    draw->AddRect(ImVec2(left,top),ImVec2(right,bottom),ink);
+    for (int i=0; i<5; ++i) {
+        const float x = left+(right-left)*i/4.0f;
+        draw->AddLine(ImVec2(x,bottom),ImVec2(x,bottom+tick),ink);
+        const ImVec2 sz = font->CalcTextSizeA(fontSize,FLT_MAX,0,labels[i]);
+        draw->AddText(font,fontSize,ImVec2(x-sz.x*0.5f,bottom+tick+gap),ink,labels[i]);
+    }
+}
+
 void DrawVisualOptions()
 {
     bool graphics = false;
@@ -475,19 +681,101 @@ void DrawVisualOptions()
 }
 }
 
+void GuiManager::drawColorbars(const ShallowWaterEngine& engine, float mapWidth, float mapHeight)
+{
+    colorbarVisible = false;
+    // Keep the floating ImGui window entirely inside the simulation viewport.
+    if (mapWidth < 120.0f || mapHeight < 110.0f) return;
+    const float maxWidth = mapWidth-4.0f, maxHeight = mapHeight-4.0f;
+    const float minWidth = std::min(260.0f,maxWidth), minHeight = std::min(130.0f,maxHeight);
+    const float w = clampBar(colorbarWidth,minWidth,maxWidth);
+    const float h = clampBar(colorbarHeight,minHeight,maxHeight);
+    const ImVec2 pos(clampBar(colorbarX,0.0f,mapWidth-w),
+                     clampBar(colorbarY,0.0f,mapHeight-h));
+    if (colorbarReposition || w != colorbarWidth || h != colorbarHeight)
+        ImGui::SetNextWindowSize(ImVec2(w,h),ImGuiCond_Always);
+    if (colorbarReposition || pos.x != colorbarX || pos.y != colorbarY)
+        ImGui::SetNextWindowPos(pos,ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(minWidth,minHeight),ImVec2(maxWidth,maxHeight));
+    ImGui::SetNextWindowBgAlpha(0.94f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(8,8));
+    const bool open = ImGui::Begin("Colorbars",nullptr,
+        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoNavInputs);
+    const ImVec2 actualPos = ImGui::GetWindowPos(), actualSize = ImGui::GetWindowSize();
+    colorbarX = actualPos.x; colorbarY = actualPos.y;
+    colorbarWidth = actualSize.x; colorbarHeight = actualSize.y;
+    colorbarVisible = true;
+    colorbarReposition = false;
+    if (open) {
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float rowHeight = avail.y*0.5f;
+        float fontSize = std::min(ColorbarBaseFont *
+            std::min(actualSize.x/ColorbarBaseWidth,actualSize.y/ColorbarBaseHeight),
+            rowHeight/3.4f);
+        if (avail.x > 16.0f && fontSize > 0.0f) {
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            ImFont* font = ImGui::GetFont();
+            const bool uniformWater = GetIntSetting("Surface Shading") == PHOTOREALISTIC;
+            const bool customTerrain = NormalizeTerrainTexture(GetIntSetting("Terrain Texture")) == TERRAIN_CUSTOM;
+            const float surfaceMin = GetSetting("Colormap Min"), surfaceMax = GetSetting("Colormap Max");
+            const float terrainMin = GetSetting("Colormap Min "), terrainMax = GetSetting("Colormap Max ");
+            const char* surfaceTitle = SurfaceColorbarTitle(GetIntSetting("Shading Variable"));
+            const char* terrainTitle = "Elevation (m)";
+            // Match both rows' bar endpoints and use a single responsive font size.
+            const float longest = std::max(MaxTickLabelWidth(font,fontSize,surfaceMin,surfaceMax),
+                                          MaxTickLabelWidth(font,fontSize,terrainMin,terrainMax));
+            if (longest > 0.0f && 5.0f*longest > avail.x-6.0f)
+                fontSize *= (avail.x-6.0f)/(5.0f*longest);
+            const float titleWidth = std::max(font->CalcTextSizeA(fontSize,FLT_MAX,0,surfaceTitle).x,
+                                             font->CalcTextSizeA(fontSize,FLT_MAX,0,terrainTitle).x);
+            if (titleWidth > avail.x) fontSize *= avail.x/titleWidth;
+            const float margin = 2.0f+0.5f*std::max(
+                MaxTickLabelWidth(font,fontSize,surfaceMin,surfaceMax),
+                MaxTickLabelWidth(font,fontSize,terrainMin,terrainMax));
+            DrawColorbarRow(draw,font,fontSize,origin,avail.x,rowHeight,margin,
+                surfaceTitle,engine.surfaceColormapView(),surfaceMin,surfaceMax,false,
+                uniformWater ? "Uniform water - scale inactive" : nullptr);
+            DrawColorbarRow(draw,font,fontSize,ImVec2(origin.x,origin.y+rowHeight),
+                avail.x,rowHeight,margin,terrainTitle,engine.terrainColormapView(),
+                terrainMin,terrainMax,true,customTerrain ? "Custom texture - scale inactive" : nullptr);
+            ImGui::Dummy(avail);
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& engine, float simulationTime, POINT cursorPixel, float bed)
 {
+    RECT client = {};
+    GetClientRect(hwnd, &client);
+    // Build the detached legend before controls change settings, so its labels
+    // and texture agree with the simulation image already rendered this frame.
+    ImDrawData* colorbarFrame = nullptr;
+    if (popup && colorbarContext) {
+        ImGuiContext* previous = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(colorbarContext);
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+        drawColorbars(engine,float(client.right),float(client.bottom));
+        ImGui::Render();
+        colorbarFrame = ImGui::GetDrawData();
+        ImGui::SetCurrentContext(previous);
+    }
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     const ImGuiIO& io = ImGui::GetIO();
     SetSetting("fps", io.Framerate);
-    RECT client = {};
-    GetClientRect(hwnd, &client);
     const float panelWidth = popup ? io.DisplaySize.x : std::min(float(width), io.DisplaySize.x);
     const float mapWidth = std::max(0.f, float(client.right) - (popup ? 0.f : panelWidth));
     ImDrawList* map = ImGui::GetBackgroundDrawList();
     map->PushClipRect(ImVec2(0,0), ImVec2(mapWidth, float(client.bottom)), false);
+    if (!popup) drawColorbars(engine,mapWidth,float(client.bottom));
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x-panelWidth, 0));
     ImGui::SetNextWindowSize(ImVec2(panelWidth, io.DisplaySize.y));
     ImGui::Begin("Tsunami simulation", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
@@ -627,6 +915,12 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
             else panel.AddDrawList(list);
         }
         if (overlay.CmdListsCount) ImGui_ImplDX11_RenderDrawData(&overlay);
+        if (colorbarFrame && colorbarContext) {
+            ImGuiContext* previous = ImGui::GetCurrentContext();
+            ImGui::SetCurrentContext(colorbarContext);
+            ImGui_ImplDX11_RenderDrawData(colorbarFrame);
+            ImGui::SetCurrentContext(previous);
+        }
         resizePopup();
         if (popupTarget && !IsIconic(popup)) {
             const float white[] = {1,1,1,1};

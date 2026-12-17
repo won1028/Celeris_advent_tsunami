@@ -40,6 +40,7 @@
 
 class ShallowWaterEngine;
 struct ImFont;
+struct ImGuiContext;
 
 class GuiManager {
 public:
@@ -65,6 +66,14 @@ private:
     bool paused = false;
     void changePanelHost();
     void resizePopup();
+    void drawColorbars(const ShallowWaterEngine& engine, float mapWidth, float mapHeight);
+    void createColorbarContext();
+    void destroyColorbarContext();
+    // Detached controls use a second ImGui context for the simulation overlay.
+    ImGuiContext* colorbarContext = nullptr;
+    float colorbarX = 12.0f, colorbarY = 12.0f;
+    float colorbarWidth = 420.0f, colorbarHeight = 184.0f;
+    bool colorbarReposition = true, colorbarVisible = false;
     HWND popup = nullptr;
     bool switchHost = false;
     ID3D11Device* device;

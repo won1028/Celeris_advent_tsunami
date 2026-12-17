@@ -726,6 +726,17 @@ namespace {
         return runBase(role, path.substr(0,path.size()-ext.size()), endings) + ext;
     }
 
+    // All full-grid outputs use the same two-layer ghost-cell policy.
+    // The input dimensions are physical; the CPU/GPU pitch remains nx + 4.
+    struct GridOutputExtent {
+        const int offset;
+        const int nx, ny;
+        GridOutputExtent(int physicalNx, int physicalNy)
+            : offset(initSetting.debugEnabled ? 0 : 2),
+              nx(physicalNx + 4 - 2 * offset),
+              ny(physicalNy + 4 - 2 * offset) {}
+    };
+
     void cbfHeader(std::ostream& out, unsigned nx, unsigned ny)
     {
         out << "[nlon] " << nx << "\n[nlat] " << ny << "\n====================\n"
@@ -832,12 +843,15 @@ namespace {
         if (first == 0)
             out << (initSetting.fullDomainHuHv ? "x,y,eta,h,hu,hv\n" : "x,y,eta,h,u,v\n");
         out << std::setprecision(9);
-        for (int j=2;j<=ny+1;++j) for (int i=2;i<=nx+1;++i) {
+        const GridOutputExtent extent(nx, ny);
+        for (int j=extent.offset; j<extent.offset+extent.ny; ++j)
+        for (int i=extent.offset; i<extent.offset+extent.nx; ++i) {
             const float* p = mappedCell(map,i,j);
             const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
             const float h = std::max(0.0f,p[0]-bed);
             const float a = initSetting.fullDomainHuHv ? p[1] : CalcU(h,p[1]);
             const float b = initSetting.fullDomainHuHv ? p[2] : CalcU(h,p[2]);
+            // Keep physical (0,0) fixed; ghost indices are -2,-1 and nx,nx+1.
             out << i-2 << ',' << j-2 << ',' << outputEta(p[0],bed) << ','
                 << h << ',' << a << ',' << b << '\n';
         }
@@ -846,9 +860,9 @@ namespace {
         std::ofstream index(base + ".index.csv",std::ios::app);
         if (!index) throw std::runtime_error("Cannot open " + base + ".index.csv");
         if (first == 0) index << "time,timestep,first_data_row,row_count,nx,ny\n";
-        const std::uint64_t count = std::uint64_t(nx)*ny;
+        const std::uint64_t count = std::uint64_t(extent.nx)*extent.ny;
         index << std::setprecision(9) << time << ',' << step << ',' << first << ','
-              << count << ',' << nx << ',' << ny << '\n';
+              << count << ',' << extent.nx << ',' << extent.ny << '\n';
         index.close();
         if (!index) throw std::runtime_error("Cannot finish " + base + ".index.csv");
         first += count;
@@ -941,12 +955,21 @@ namespace {
             const auto prefix = toml ? initSetting.sharedTimePrefix : initSetting.logPath + "/" + initSetting.timeAxisFilename;
             writeTimes(runBase("time",prefix,{".txt","-elapsed.txt"}));
         }
-        Range fullDomain(initSetting.fullDomainOutput, Point(2,2), Point(nx+1,ny+1));
+        const GridOutputExtent extent(nx, ny);
+        const Point fullStart(extent.offset, extent.offset);
+        const Point fullEnd(extent.offset+extent.nx-1, extent.offset+extent.ny-1);
+        Range fullDomain(initSetting.fullDomainOutput, fullStart, fullEnd);
         fullDomain.fullDomain = true;
         const int rectangles = (!toml || rangesDue) ? initSetting.countOfRanges : 0;
         const int rangeCount = rectangles + int(domainDue);
-        auto rectangle = [&](int index) -> const Range& {
-            return index < rectangles ? initSetting.logRange[index] : fullDomain;
+        auto rectangle = [&](int index) -> Range {
+            Range range = index < rectangles ? initSetting.logRange[index] : fullDomain;
+            // Legacy full-domain logs also go through the full-grid writer.
+            if (range.fullDomain) {
+                range.bottomLeft = fullStart;
+                range.topRight = fullEnd;
+            }
+            return range;
         };
         const bool packed = rangeCount == 0;
         if (!count && packed) return;
@@ -1361,10 +1384,11 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
 
-    const int offset = initSetting.hasDomainGeo ? 2 : 0;
+    const GridOutputExtent extent(nx, ny);
+    const int offset = extent.offset;
     const int pitch = nx + 4;
-    const int nx_out = pitch - 2 * offset;
-    const int ny_out = ny + 4 - 2 * offset;
+    const int nx_out = extent.nx;
+    const int ny_out = extent.ny;
 
     time_t timer = time(0);
     struct tm* now = localtime(&timer);
@@ -1477,17 +1501,19 @@ void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
     std::ofstream cbf(grid.temp);
     if (!out || !cbf) throw std::runtime_error("Cannot open initial eta output: " + base);
 
-    const std::uint32_t dims[2] = {static_cast<std::uint32_t>(nx), static_cast<std::uint32_t>(ny)};
+    const GridOutputExtent extent(nx, ny);
+    const std::uint32_t dims[2] = {static_cast<std::uint32_t>(extent.nx),
+                                   static_cast<std::uint32_t>(extent.ny)};
     const float time = 0.0f;
     out.write("CELINI01", 8);
     out.write(reinterpret_cast<const char*>(dims), sizeof dims);
     out.write(reinterpret_cast<const char*>(&time), sizeof time);
     cbfHeader(cbf, dims[0], dims[1]);
 
-    std::vector<float> row(2 * size_t(nx));
-    for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
-            const size_t cell = size_t(j + 2) * (nx + 4) + i + 2;
+    std::vector<float> row(2 * size_t(extent.nx));
+    for (int j = 0; j < extent.ny; ++j) {
+        for (int i = 0; i < extent.nx; ++i) {
+            const size_t cell = size_t(j + extent.offset) * (nx + 4) + i + extent.offset;
             const float w = ic[4 * cell];
             const float bed = g_bottom[cell].BA;
             const float h = std::max(0.0f, w - bed);
@@ -1496,7 +1522,7 @@ void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
             const float eta = outputEta(w,bed);
             row[2 * i] = eta;
             row[2 * i + 1] = h;
-            cbf << eta << (i + 1 == nx ? '\n' : '\t');
+            cbf << eta << (i + 1 == extent.nx ? '\n' : '\t');
         }
         out.write(reinterpret_cast<const char*>(row.data()), row.size() * sizeof(float));
     }
@@ -1529,7 +1555,9 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
     ID3D11Texture2D* peaks = m_psSimTexture[TEMPT_STATE].get();
     D3D11_TEXTURE2D_DESC desc;
     peaks->GetDesc(&desc);
-    const std::uint32_t dims[2] = {desc.Width - 4, desc.Height - 4};
+    const GridOutputExtent extent(int(desc.Width) - 4, int(desc.Height) - 4);
+    const std::uint32_t dims[2] = {static_cast<std::uint32_t>(extent.nx),
+                                   static_cast<std::uint32_t>(extent.ny)};
     PendingOutput file(maxWaveBase() + ".bin");
     std::ofstream out(file.temp, std::ios::binary | std::ios::trunc);
     if (!out) throw std::runtime_error("Cannot open " + file.temp);
@@ -1541,8 +1569,8 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
         MapTexture map(*context, *m_psFullSizeStagingTexture);
         std::vector<float> row(2 * dims[0]);
         for (UINT j = 0; j < dims[1]; ++j) {
-            const char* line = static_cast<const char*>(map.msr.pData) + size_t(j+2)*map.msr.RowPitch;
-            const float* src = reinterpret_cast<const float*>(line) + 2*4;
+            const char* line = static_cast<const char*>(map.msr.pData) + size_t(j+extent.offset)*map.msr.RowPitch;
+            const float* src = reinterpret_cast<const float*>(line) + extent.offset*4;
             for (UINT i = 0; i < dims[0]; ++i) {
                 row[2*i] = src[4*i];
                 row[2*i+1] = src[4*i+1];
@@ -1573,8 +1601,10 @@ void ShallowWaterEngine::dumpMaxWaveToFile()
     in.read(reinterpret_cast<char*>(&savedTime), sizeof savedTime);
     D3D11_TEXTURE2D_DESC desc;
     m_psSimTexture[TEMPT_STATE].get()->GetDesc(&desc);
+    const GridOutputExtent extent(int(desc.Width) - 4, int(desc.Height) - 4);
     if (!in || std::memcmp(magic, "CELMAX02", 8) ||
-        dims[0] != desc.Width-4 || dims[1] != desc.Height-4 || savedTime != total_time)
+        dims[0] != static_cast<std::uint32_t>(extent.nx) ||
+        dims[1] != static_cast<std::uint32_t>(extent.ny) || savedTime != total_time)
         throw std::runtime_error("Invalid max-wave checkpoint: " + base + ".bin");
 
     PendingOutput peakFile(base + ".cbf"), depthFile(base + "_h_at_max.cbf");

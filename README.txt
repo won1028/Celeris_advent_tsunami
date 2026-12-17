@@ -238,8 +238,15 @@ functions (graphics, sounds and so on).
 2) Dear ImGui -- The Win32 and DirectX 11 backends render the tsunami
 control panel. Popup control opens it in a separate desktop window.
 Attach control or the popup close button returns it to the simulation window.
-Gauges shows the stations on the map at sea level. Hover a dot to identify
-its row, or click a column heading to sort. Visual Options edits the unlit terrain and water display. Output requests bathymetry and inundation exports. Press P to pause/resume.
+Gauges shows yellow triangles with black outlines on the map at sea level.
+Hover a station to identify its row, or click a column heading to sort.
+Click Add Gauge, then left-click the map once per new station (Gauge_new_1,
+Gauge_new_2, ...). Cancel gauge placement to stop. Recording starts immediately
+and continues at gauges.log_step; existing TOML CSV rows are padded with empty
+cells before the new station's first sample. Legacy CML writes interactive
+stations to gauges_ts.csv separately from its original text output.
+Visual Options edits the unlit terrain and water display. Output requests
+bathymetry and inundation exports. Press P to pause/resume.
 The historical Guichan sources are excluded from this build.
 
 3) Celeris-- This is the main project. Briefly, the main files are as follows:

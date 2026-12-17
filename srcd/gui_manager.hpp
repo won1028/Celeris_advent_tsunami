@@ -51,6 +51,7 @@ public:
     bool isPause() const { return paused; }
     bool isPanelAttached() const { return popup == nullptr; }
     bool isFixedView() const { return fixedView; }
+    bool isPlacingGauge() const { return placingGauge; }
     bool capturesKeyboard() const;
     bool capturesMouse() const;
     bool mapCursor(POINT& pixel) const;
@@ -72,5 +73,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> popupTarget;
     UINT popupWidth = 0, popupHeight = 0;
     bool fixedView = false;
+    bool placingGauge = false;
     bool resetCamera = true;
 };

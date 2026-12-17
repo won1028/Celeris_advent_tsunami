@@ -133,10 +133,10 @@ public:
         shift(false),
         cam_x(0), cam_y(0), cam_z(30),
         pitch(0), yaw(0),
-        mx(-999), my(-999), left_mouse_down(false), right_mouse_down(false)
+        mx(-999), my(-999), right_mouse_down(false)
     { }
 
-    void onLoseFocus() { fwd = bwd = left = right = up = down = shift = false; left_mouse_down = right_mouse_down = false; }
+    void onLoseFocus() { fwd = bwd = left = right = up = down = shift = false; right_mouse_down = false; }
     
     void onClose() { g_quit = true; }
     void updateViewportSize(int w, int h) {
@@ -166,7 +166,7 @@ public:
 
     void onMouseDown(int x, int y, Coercri::MouseButton mb)
     {
-        if (x >= g_width || gui_manager.capturesMouse()) return;
+        if (x < 0 || y < 0 || x >= g_width || y >= g_height || gui_manager.capturesMouse()) return;
         if (mb == Coercri::MB_RIGHT) {
             mx = x;
             my = y;
@@ -174,8 +174,12 @@ public:
             window.captureMouse(true);
 			
 
-        } else if (mb == Coercri::MB_LEFT) {
-            left_mouse_down = true;
+        } else if (mb == Coercri::MB_LEFT && gui_manager.isPlacingGauge()) {
+            try {
+                engine.addGaugeAtPixel(x, y);
+            } catch (const std::exception& error) {
+                MessageBoxA(nullptr, error.what(), "Add Gauge", MB_OK | MB_ICONERROR);
+            }
         }
     }
 
@@ -184,8 +188,6 @@ public:
         if (mb == Coercri::MB_RIGHT) {
             right_mouse_down = false;
             window.captureMouse(false);
-        } else if (mb == Coercri::MB_LEFT) {
-            left_mouse_down = false;
         }
     }
 
@@ -285,15 +287,7 @@ public:
         if (!gui_manager.mapCursor(cursorPixel)) cursorPixel = {-1, -1};
         UpdateMousePick(cursorPixel.x, cursorPixel.y, engine, cursorBed);
 
-        // do left mouse interaction
-        if (left_mouse_down) {
-            const float wy = GetSetting("y");
-            if (wy >= 0) {
-                const float wx = GetSetting("x");
-                const float wy = GetSetting("y");
-                engine.applyMouseShader(wx, wy, dt);
-            }
-        }
+
     }
 
     POINT cursorPixel = {-1, -1};
@@ -315,7 +309,7 @@ private:
     float pitch, yaw;
 
     int mx, my;
-    bool left_mouse_down, right_mouse_down;
+    bool right_mouse_down;
 };
 
 void reset_uniforrm_time_series_iters(){
@@ -1275,8 +1269,8 @@ void readGraphicsInput_helper(TiXmlElement* root){
 					elem2->QueryBoolAttribute("show", &showInundatedArea);
 					initSetting.graphics.surfaceShading.showInundatedArea = showInundatedArea;
 
-					float value = 0.01;
-					float maxInundation = 1;
+					float value = initSetting.graphics.surfaceShading.drylandDepthOfInundation;
+					float maxInundation = initSetting.graphics.surfaceShading.maxInundation;
 
 					elem2->QueryFloatAttribute("value", &value);
 					initSetting.graphics.surfaceShading.drylandDepthOfInundation = value;

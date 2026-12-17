@@ -393,7 +393,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         }
     });
     s.doLog = s.doLog && loggingEnabled;
-    require(!s.doLog || s.countOfGauges>0,"Enabled gauge output requires station rows");
+    // An empty station list is valid: gauges can be placed during the run.
     const bool groupedFull = c.table->contains_qualified("output.full");
     require(!groupedFull || !c.table->contains("full_domain"), "Choose [output.full] or [full_domain]");
     const std::string full = groupedFull ? "output.full." : "full_domain.";

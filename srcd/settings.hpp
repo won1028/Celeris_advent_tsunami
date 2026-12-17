@@ -57,7 +57,6 @@ enum SettingType {
 	S_SKYBOX_TEXTURE,
 	S_BOUNDARY_DROPDOWN,
 	S_BOUNDARY_OPTIONS_DROPDOWN,
-	S_LEFT_MOUSE_DROPDOWN,
 	S_TEXTFIELD
 
 };
@@ -73,18 +72,9 @@ enum ResetType {
     R_SQUARE    // remesh, fill in a square in the middle
 };
 
-enum LeftMouseSettings {
-    LM_ADD_WATER,
-    LM_REMOVE_WATER,
-    LM_STIR_WATER,
-    LM_RAISE_TERRAIN,
-    LM_LOWER_TERRAIN,
-};
-
-
 enum ShadingOptions{
     PHOTOREALISTIC = 0,
-    BLUE_WHITE_RED_COLORMAP = 1,
+    DEFAULT_COLORMAP = 1,
     PARULA,
     JET,
     ZEBRA,
@@ -103,7 +93,7 @@ enum TerrainShadingOptions {
 
 inline ShadingOptions NormalizeSurfaceShading(int type) {
     return (type >= PHOTOREALISTIC && type <= JET_X_COLORMAP)
-        ? static_cast<ShadingOptions>(type) : BLUE_WHITE_RED_COLORMAP;
+        ? static_cast<ShadingOptions>(type) : DEFAULT_COLORMAP;
 }
 
 inline int NormalizeTerrainTexture(int type) {
@@ -256,13 +246,13 @@ struct SurfaceShadingSetting{
 
 
 	SurfaceShadingSetting(){
-		type = BLUE_WHITE_RED_COLORMAP;
+		type = DEFAULT_COLORMAP;
 		shadingVariable = 0; // 0 is eta
         transparency = 0.35f;
 		autoColormap = false;
 		autoInundationDepth = true;
 		showInundatedArea = false;
-		drylandDepthOfInundation = 0.1; // 10 cm.
+		drylandDepthOfInundation = 1.0f; // initial display threshold in metres
 		colormapMin = -0.3f;
 		colormapMax = 0.3f;
 		minInundation = 0.001; // 1 mm
@@ -462,6 +452,9 @@ struct InitSetting {
     std::string sharedTimePrefix;
     std::string gaugeOutput, fullDomainOutput;
     std::vector<std::string> gaugeNames;
+    int interactiveGaugeCount = 0;
+    int nextInteractiveGaugeId = 1;
+    std::string interactiveGaugeOutput; // separate CSV for legacy CML runs
 	bool doLog;
 	int logStep;
 	static const int MAX_NUM_RANGE = 100;

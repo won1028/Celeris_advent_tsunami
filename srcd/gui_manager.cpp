@@ -280,12 +280,21 @@ struct Station {
     double x, y;
 };
 
-void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
+void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map, bool& placingGauge)
 {
     ImGui::Text("Gauges: %d", initSetting.countOfGauges);
-    ImGui::Text("Logging: %s", initSetting.doLog ? "enabled" : "disabled");
-    if (initSetting.doLog) ImGui::Text("Write every %d steps", initSetting.logStep);
+    const bool logging = initSetting.doLog || initSetting.interactiveGaugeCount > 0;
+    ImGui::Text("Logging: %s", logging ? "enabled" : "disabled");
+    if (logging) ImGui::Text("Write every %d steps", initSetting.logStep);
+    if (ImGui::Button(placingGauge ? "Cancel gauge placement" : "Add Gauge"))
+        placingGauge = !placingGauge;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Left-click at the desired location to place a gauge");
+    if (placingGauge)
+        ImGui::TextWrapped("Left-click on the map to add gauges.");
     ImGui::TextWrapped("Gauge output: %s", initSetting.gaugesFilename.c_str());
+    if (!initSetting.tomlCase && !initSetting.interactiveGaugeOutput.empty())
+        ImGui::TextWrapped("New gauge output: %s", initSetting.interactiveGaugeOutput.c_str());
     const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
     const double w = GetSetting("valley_width"), l = GetSetting("valley_length");
     const bool geo = initSetting.gaugesAreGeo || TerrainGeo();
@@ -303,7 +312,9 @@ void DrawGauges(const ShallowWaterEngine& engine, POINT cursor, ImDrawList* map)
         if (i < 2 || i > nx+1 || j < 2 || j > ny+1 || nx < 2 || ny < 2) continue;
         float px, py;
         if (!engine.projectSeaLevel((i-2)*w/(nx-1)-w/2, (j-2)*l/(ny-1), px, py)) continue;
-        map->AddCircleFilled(ImVec2(px, py), 4, IM_COL32_BLACK);
+        const ImVec2 tip(px, py-6.0f), left(px-5.5f, py+4.0f), right(px+5.5f, py+4.0f);
+        map->AddTriangleFilled(tip, left, right, IM_COL32(255, 255, 0, 255));
+        map->AddTriangle(tip, left, right, IM_COL32_BLACK, 1.2f);
         const float dx = cursor.x + 0.5f - px, dy = cursor.y + 0.5f - py;
         const float d2 = dx*dx + dy*dy;
         if (cursor.x >= 0 && cursor.y >= 0 && d2 < best) { best = d2; hover = g; }
@@ -404,7 +415,12 @@ void DrawSetting(Setting& s)
         }
         break;
     }
-    case S_WATER_SURFACE_SHADING: choices = "Uniform water\0Blue-White-Red\0Parula\0Jet\0Zebra\0Custom\0Blue\0JetX\0"; break;
+    case S_WATER_SURFACE_SHADING:
+        choices = "Default\0Uniform water\0Parula\0Jet\0Zebra\0Custom\0Blue\0JetX\0";
+        // Display Default first without changing the persisted IDs (1 and 0).
+        if (index == DEFAULT_COLORMAP) index = 0;
+        else if (index == PHOTOREALISTIC) index = 1;
+        break;
     case S_WATER_SURFACE_SHADING_VARIABLE: choices = "Surface elevation\0East velocity\0North velocity\0Speed\0Vorticity\0Maximum surface elevation\0"; break;
     case S_TERRAIN_TEXTURE:
         choices = "Topo\0Colormap\0Contours\0Custom\0";
@@ -424,7 +440,13 @@ void DrawSetting(Setting& s)
         ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-1);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_BLACK);
-        if (ImGui::Combo("##choice", &index, choices)) { s.value = index + choice_base; changed = true; }
+        if (ImGui::Combo("##choice", &index, choices)) {
+            if (s.type == S_WATER_SURFACE_SHADING && index < 2)
+                s.value = index == 0 ? DEFAULT_COLORMAP : PHOTOREALISTIC;
+            else
+                s.value = index + choice_base;
+            changed = true;
+        }
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::EndTable();
@@ -569,7 +591,8 @@ void GuiManager::draw(ID3D11RenderTargetView* target, const ShallowWaterEngine& 
     }
     if (ImGui::BeginTabBar("simulation")) {
         if (ImGui::BeginTabItem("Visual Options")) { DrawVisualOptions(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Gauges")) { DrawGauges(engine, cursorPixel, map, placingGauge); ImGui::EndTabItem(); }
+        else placingGauge = false;
         if (ImGui::BeginTabItem("Output")) {
             ImGui::TextWrapped("Log path: %s", initSetting.logPath.c_str());
             if (ImGui::Button("Save bathymetry")) initSetting.saveBathymetry = true;

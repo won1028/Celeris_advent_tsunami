@@ -94,7 +94,7 @@ public:
     // mouse picking
     bool mousePick(int mouse_x, int mouse_y,
                    float &world_x, float &world_y, float &world_z, float &depth, float &u, float &v, float &bed);
-    void applyMouseShader(float world_x, float world_y, float dt);
+    bool addGaugeAtPixel(int mouse_x, int mouse_y);
 
     // get water height (h + B) at the given point
     float getWaterHeight(float world_x, float world_y);
@@ -150,8 +150,7 @@ private:
 
     void loadSkybox(int skybox_type);
 
-    void setupMousePicking();
-    void raiseLowerTerrain(float wx, float wy, float dt);
+    void recordGaugeSnapshot(ID3D11Texture2D* state, float time, int step);
 	void shiftTerrainSlider(float shift_up);
 
 	int  st_getCountOfMatrices(int n);
@@ -324,12 +323,6 @@ private:
     // depth buffer stuff
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psDepthStencil;
     Coercri::ComPtrWrapper<ID3D11DepthStencilView> m_psDepthStencilView;
-
-    // mouse picking
-    Coercri::ComPtrWrapper<ID3D11Buffer> m_psLeftMouseConstantBuffer, m_psLeftMouseVertexBuffer;
-    Coercri::ComPtrWrapper<ID3D11VertexShader> m_psLeftMouseVertexShader;
-    Coercri::ComPtrWrapper<ID3D11PixelShader> m_psLeftMousePixelShader;
-    Coercri::ComPtrWrapper<ID3D11InputLayout> m_psLeftMouseInputLayout;
 
     // current timestep
     float current_timestep;

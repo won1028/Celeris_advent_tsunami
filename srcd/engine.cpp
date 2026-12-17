@@ -102,16 +102,6 @@ namespace {
     const float PI = 4.0f * std::atan(1.0f);
 	const float BCOEF=1/15.0f;
 
-    float GaussianBrush(float x, float y, float r)
-    {
-        const float sigma = 1.0f / 3.0f;
-        float z = (x*x + y*y) / (r*r);
-        if (z > 1) return 0;
-        else return 2 * std::exp(-z/(2*sigma*sigma));
-    }
-
-
-
 	void solitaryWave (const float waterDepth, const float param_H, const float theta, const float x_zero, const float y_zero, float x, float y, float *eta, float *hu, float *hv){
 
 		const float param_K = sqrt(0.75f * abs(param_H)/pow(waterDepth,3));
@@ -305,14 +295,6 @@ namespace {
 		float y_zero;
 		float theta;
 	};
-
-    struct LeftMouseConstBuffer {
-        float scale_x, scale_y;
-        float bias_x, bias_y;
-        float two_over_nx_plus_four;
-        float two_over_ny_plus_four;
-		float disp_A, disp_B, disp_C, disp_D; // SOON
-    };
 
     float CalcEpsilon()
     {
@@ -712,6 +694,11 @@ namespace {
 
     std::map<std::string,std::string> runPaths;
     std::map<std::string,std::uint64_t> outputRows;
+    struct GaugeCsvState {
+        int columns = 0;
+        int lastStep = -1;
+    };
+    std::map<std::string,GaugeCsvState> gaugeCsvStates;
     std::string runBase(const std::string& role, const std::string& stem, const std::vector<std::string>& endings)
     {
         const auto key = role + "|" + stem + "|" + endings.front();
@@ -758,6 +745,66 @@ namespace {
     {
         const char* row = static_cast<const char*>(map.msr.pData) + size_t(j)*map.msr.RowPitch;
         return reinterpret_cast<const float*>(row) + 4*i;
+    }
+
+    // Wide gauge CSV: extend the schema on placement, padding historical
+    // rows. Replace atomically, and merge placements at the same step.
+    void writeGaugeCsv(const std::string& fileName, int first, int count,
+                       float time, int step, const MapTexture& map, bool packed, int nx)
+    {
+        auto& state = gaugeCsvStates[fileName];
+        if (count <= 0) return;
+        if (state.columns == count && state.lastStep == step) return;
+        if (count < state.columns)
+            throw std::runtime_error("Gauge CSV column count cannot shrink during a run");
+        std::ostringstream header, row;
+        if (state.columns != count) header << "time,timestep";
+        row << std::setprecision(9) << time << ',' << step;
+        for (int k = 0; k < count; ++k) {
+            const int g = first + k;
+            if (state.columns != count) header << ',' << csvField(initSetting.gaugeNames.at(g));
+            const int j = initSetting.logGauges[g].x, i = initSetting.logGauges[g].y;
+            const float* p = mappedCell(map, packed ? k : i, packed ? 0 : j);
+            const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
+            row << ',' << outputEta(p[0], bed);
+        }
+        if (state.columns > 0 && count != state.columns) {
+            const std::string temp = fileName + "." + std::to_string(GetCurrentProcessId()) + ".gauge.tmp";
+            try {
+                std::ifstream old(fileName);
+                std::ofstream next(temp, std::ios::trunc);
+                std::string line, pending;
+                if (!old || !next || !std::getline(old, line))
+                    throw std::runtime_error("Cannot extend gauge CSV: " + fileName);
+                next << header.str() << '\n';
+                const std::string blanks(size_t(count-state.columns), ',');
+                while (std::getline(old, line)) {
+                    if (!pending.empty()) next << pending << blanks << '\n';
+                    pending.swap(line);
+                }
+                if (!old.eof() || old.bad())
+                    throw std::runtime_error("Cannot read gauge CSV: " + fileName);
+                if (!pending.empty() && state.lastStep != step)
+                    next << pending << blanks << '\n';
+                next << row.str() << '\n';
+                old.close();
+                next.close();
+                if (!next || !MoveFileExA(temp.c_str(), fileName.c_str(), MOVEFILE_REPLACE_EXISTING))
+                    throw std::runtime_error("Cannot replace gauge CSV: " + fileName);
+            } catch (...) {
+                std::remove(temp.c_str());
+                throw;
+            }
+        } else {
+            std::ofstream out(fileName, std::ios::app);
+            if (!out) throw std::runtime_error("Cannot open gauge CSV: " + fileName);
+            if (state.columns == 0) out << header.str() << '\n';
+            out << row.str() << '\n';
+            out.close();
+            if (!out) throw std::runtime_error("Cannot finish gauge CSV: " + fileName);
+        }
+        state.columns = count;
+        state.lastStep = step;
     }
 
     // Keep exactly six requested columns; the sidecar identifies the row block
@@ -869,8 +916,11 @@ namespace {
         auto rangePath = [toml](const Range& range) {
             return toml ? range.name : initSetting.logPath + "/" + range.name + ".txt";
         };
+        // Keep legacy CML station rows unchanged; new stations use a CSV.
+        const int count = gaugesDue ? (toml ? initSetting.countOfGauges :
+            initSetting.countOfGauges - initSetting.interactiveGaugeCount) : 0;
         std::string gaugeFile;
-        if (gaugesDue && initSetting.countOfGauges) {
+        if (count > 0) {
             gaugeFile = logOutput("gauges",toml ? initSetting.gaugeOutput :
                 initSetting.logPath + "/" + initSetting.gaugesFilename + ".txt",false);
             // TOML gauge time and step are columns of the CSV itself.
@@ -887,7 +937,6 @@ namespace {
             return index < rectangles ? initSetting.logRange[index] : fullDomain;
         };
         const bool packed = rangeCount == 0;
-        const int count = gaugesDue ? initSetting.countOfGauges : 0;
         if (!count && packed) return;
 
         // Range rectangles keep their original coordinates in the full staging
@@ -951,27 +1000,12 @@ namespace {
 
         if (!count) return;
         const auto& fileName = gaugeFile;
-        std::ofstream myfile(fileName, std::ios::app | std::ios::ate);
-        if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
         if (toml) {
-            if (myfile.tellp() == std::streampos(0)) {
-                myfile << "time,timestep";
-                for (int g=0;g<count;++g)
-                    myfile << ',' << csvField(initSetting.gaugeNames.at(g));
-                myfile << '\n';
-            }
-            myfile << std::setprecision(9) << total_time << ',' << step;
-            for (int g=0;g<count;++g) {
-                const int j=initSetting.logGauges[g].x,i=initSetting.logGauges[g].y;
-                const float* p=mappedCell(m,packed?g:i,packed?0:j);
-                const float bed=g_bottom[size_t(j)*(nx+4)+i].BA;
-                myfile << ',' << outputEta(p[0],bed);
-            }
-            myfile << '\n';
-            myfile.close();
-            if (!myfile) throw std::runtime_error("Cannot finish " + fileName);
+            writeGaugeCsv(fileName, 0, count, total_time, step, m, packed, nx);
             return;
         }
+        std::ofstream myfile(fileName, std::ios::app | std::ios::ate);
+        if (!myfile) throw std::runtime_error("Cannot open output: " + fileName);
         if (myfile.tellp() == std::streampos(0)) myfile << "#\tlon\tlat\ti\tj\teta\tu\tv\n";
         myfile << std::setprecision(9);
         for (int g = 0; g < count; ++g) {
@@ -1194,7 +1228,6 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
     loadGraphics();
     createWaterRenderStates();
     loadSkybox(2); // 2 is the default skybox.
-    setupMousePicking();
 
     // remesh already initializes terrain and state. Avoid the extra FP32
     // w -> h -> w round trip so eta_init matches the first solver state.
@@ -1207,6 +1240,7 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
     if (haveMaxWave || maxWaveDirty) dumpMaxWaveToFile();
     runPaths.clear();
     outputRows.clear();
+    gaugeCsvStates.clear();
     haveMaxWave = false;
     maxWaveDirty = false;
     createMeshBuffers();
@@ -1648,6 +1682,10 @@ void ShallowWaterEngine::timestep()
                       0,0,initSetting.doLog,initSetting.fullDomainLog,
                       initSetting.countOfRanges>0,false);
     }
+    if (timestep_count == 1 && total_time == 0 && !initSetting.tomlCase &&
+        initSetting.interactiveGaugeCount > 0)
+        recordGaugeSnapshot(m_psSimTexture[sim_idx].get(), 0, 0);
+
     // Get some resource pointers
     ID3D11Buffer * cst_buf = m_psSimConstantBuffer.get();
 
@@ -2354,6 +2392,9 @@ void ShallowWaterEngine::timestep()
 			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, stepEnd, timestep_count, gaugesDue, domainDue, rangesDue, sharedAxisDue);
 			//myfile.close();
 		}
+        if (!initSetting.tomlCase && initSetting.interactiveGaugeCount > 0 &&
+            timestep_count % std::max(1, initSetting.logStep) == 0)
+            recordGaugeSnapshot(m_psSimTexture[1-sim_idx].get(), stepEnd, timestep_count);
 		timestep_count++;
 		/*
 		context->CopyResource(m_psSimTexture[old_index].get(),
@@ -2665,15 +2706,13 @@ void ShallowWaterEngine::setMinMaxSetting() {
 	SetSetting("Colormap Max ", initSetting.max_positive_bathy);
 	SetSetting("Colormap Min ", initSetting.min_negative_bathy);
 
-	SetSettingMax("Flow Depth", initSetting.graphics.surfaceShading.autoInundationDepth ?
-		10.0f * sqrt(sqrt(initSetting.epsilon)) :
-		initSetting.graphics.surfaceShading.maxInundation);
-	SetSettingMin("Flow Depth", 0.5f * sqrt(sqrt(initSetting.epsilon)));
-
-
-	SetSetting("Flow Depth", initSetting.graphics.surfaceShading.autoInundationDepth ?
-		sqrt(sqrt(initSetting.epsilon)) :
-		initSetting.graphics.surfaceShading.drylandDepthOfInundation);
+    const float initialThreshold = initSetting.graphics.surfaceShading.drylandDepthOfInundation;
+    const float epsDepth = sqrt(sqrt(initSetting.epsilon));
+    const float autoMaximum = initSetting.graphics.surfaceShading.autoInundationDepth ?
+        10.0f * epsDepth : initSetting.graphics.surfaceShading.maxInundation;
+    SetSettingMax("Inundation threshold", std::max(initialThreshold, autoMaximum));
+    SetSettingMin("Inundation threshold", std::min(initialThreshold, 0.5f * epsDepth));
+    SetSetting("Inundation threshold", initialThreshold);
 
 	SetSettingMax("Tide/Surge/SLR", initSetting.tideSurgeSLR.maxValue);
 	SetSettingMin("Tide/Surge/SLR", initSetting.tideSurgeSLR.minValue);
@@ -4397,9 +4436,9 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   0,
                   0);
 
-    if (initSetting.countOfGauges > 0 && (initSetting.tomlCase || !initSetting.countOfRanges))
-        CreateTexture(device, initSetting.countOfGauges, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT,
-                      true, m_gaugeStaging, 0, 0);
+    // Enough staging space for stations added during the run.
+    CreateTexture(device, InitSetting::MAX_NUM_GAUGE, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT,
+                  true, m_gaugeStaging, 0, 0);
     CreateTexture(device, 1, 1, 0, DXGI_FORMAT_R32G32B32A32_FLOAT, true, m_cursorStaging, 0, 0);
 
     // Create another staging texture of size (NX/2) * (NY/4) for GetStats
@@ -5154,7 +5193,7 @@ void ShallowWaterEngine::fillConstantBuffers()
     cb.nx_plus_1 = nx + 1;
     cb.ny_plus_1 = ny + 1;
 	cb.sqrt_sqrt_epsilon = sqrt(sqrt(abs(initSetting.epsilon)));
-	cb.drylandDepthOfInundation =  GetSetting("Inundated Area")? GetSetting("Flow Depth") : 0;
+	cb.drylandDepthOfInundation =  GetSetting("Inundated Area")? GetSetting("Inundation threshold") : 0;
     cb.graphics_pad = 0.0f;
 /*
 	cb.dx =  W / (nx - 1);
@@ -5438,9 +5477,9 @@ void ShallowWaterEngine::loadColormap(int shading)
     case JET_X_COLORMAP:
         shading_filename = "jetX.bmp";
         break;
-    case BLUE_WHITE_RED_COLORMAP:
+    case DEFAULT_COLORMAP:
     default:
-        shading_filename = "blue_white_red.bmp";
+        shading_filename = "Default.bmp";
         break;
     }
     std::ifstream str((initSetting.exePath + "/graphics/colormaps/" + shading_filename).c_str(), std::ios::binary);
@@ -5635,14 +5674,6 @@ void ShallowWaterEngine::loadSkybox(int skybox_type)
 
 // mouse picking
 
-namespace {
-    const int MOUSE_PICK_NUM_TRIANGLES = 12;
-
-    struct LeftMouseVertex {
-        float x, y;
-    };
-}
-
 // converts pixel position into a world point on the water surface
 
 // returns true if there was a hit; in this case world_xyz will contain the hit point.
@@ -5690,297 +5721,86 @@ bool ShallowWaterEngine::mousePick(int mouse_x, int mouse_y,
     return true;
 }
 
-void ShallowWaterEngine::applyMouseShader(float world_x, float world_y, float dt)
+void ShallowWaterEngine::recordGaugeSnapshot(ID3D11Texture2D* state, float time, int step)
 {
-    const int action = GetIntSetting("left_mouse_action");
-    if (action == LM_RAISE_TERRAIN || action == LM_LOWER_TERRAIN) {
-        raiseLowerTerrain(world_x, world_y, dt);
-        return;
+    const bool toml = initSetting.tomlCase;
+    const int first = toml ? 0 : initSetting.countOfGauges - initSetting.interactiveGaugeCount;
+    const int count = initSetting.countOfGauges - first;
+    if (count <= 0) return;
+    const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
+    const std::string fileName = logOutput(toml ? "gauges" : "interactive_gauges",
+        toml ? initSetting.gaugeOutput : initSetting.interactiveGaugeOutput, false);
+    for (int k = 0; k < count; ++k) {
+        const int g = first + k;
+        const UINT i = UINT(initSetting.logGauges[g].y), j = UINT(initSetting.logGauges[g].x);
+        if (i >= UINT(nx+4) || j >= UINT(ny+4))
+            throw std::runtime_error("Gauge is outside the simulation texture");
+        const D3D11_BOX cell = {i, j, 0, i+1, j+1, 1};
+        context->CopySubresourceRegion(m_gaugeStaging.get(), 0, UINT(k), 0, 0, state, 0, &cell);
     }
-
-    const float W = GetSetting("valley_width");
-    const float L = GetSetting("valley_length");
-    const int nx = GetIntSetting("mesh_size_x");
-    const int ny = GetIntSetting("mesh_size_y");
-    const float brush_radius = GetSetting("left_mouse_radius");
-    const float strength = GetSetting("left_mouse_strength") * dt;
-
-    // transformation from world coords to texture index.
-    const float world_to_idx_x_scale = (nx-1)/W;
-    const float world_to_idx_x_bias = (nx+4)/2.0f;
-    const float world_to_idx_y_scale = (ny-1)/L;
-    const float world_to_idx_y_bias = 2.5f;
-
-    // transformation from "radius 1" coords (in the vertex buf) to texture indices.
-    const float x_scale = world_to_idx_x_scale * brush_radius;
-    const float x_bias = world_to_idx_x_scale * world_x + world_to_idx_x_bias;
-    const float y_scale = world_to_idx_y_scale * brush_radius;
-    const float y_bias = world_to_idx_y_scale * world_y + world_to_idx_y_bias;
-
-    // setup the const buffer
-    LeftMouseConstBuffer cb;
-    cb.scale_x = x_scale;
-    cb.scale_y = y_scale;
-    cb.bias_x = x_bias;
-    cb.bias_y = y_bias;
-    cb.two_over_nx_plus_four = 2.0f / (nx+4);
-    cb.two_over_ny_plus_four = 2.0f / (ny+4);
-
-    switch (action) {
-	case LM_ADD_WATER: // SOON
-		cb.disp_A = strength;
-		cb.disp_B = 0;
-		cb.disp_C = 0;
-		cb.disp_D = 0;
-		break;
-
-	case LM_REMOVE_WATER:
-		cb.disp_A = -strength;
-		cb.disp_B = 0;
-		cb.disp_C = 0;
-		cb.disp_D = 0;
-		break;
-
-	case LM_STIR_WATER:
-		cb.disp_A = -strength;
-		cb.disp_B = 1.5f * strength;
-		cb.disp_C = 0;
-		cb.disp_D = 0;
-		break;
-
-	default:
-		cb.disp_A = cb.disp_B = cb.disp_C = cb.disp_D = 0; // SOON
-		break;
-	}
-
-    context->UpdateSubresource(m_psLeftMouseConstantBuffer.get(),
-                               0, 0, &cb, 0, 0);
-
-    // prepare to copy state texture to a temporary work area.
-    // find the texture indices for the copy region.
-    const int centre_ix = int(world_to_idx_x_scale * world_x + world_to_idx_x_bias);
-    const int centre_iy = int(world_to_idx_y_scale * world_y + world_to_idx_y_bias);
-    const int radius_x = int(world_to_idx_x_scale * brush_radius) + 2;  // safety margin
-    const int radius_y = int(world_to_idx_y_scale * brush_radius) + 2;
-
-    const int ix_min = std::max(0, std::min(nx+4, centre_ix - radius_x));   // inclusive
-    const int ix_max = std::max(0, std::min(nx+4, centre_ix + radius_x + 1));  // exclusive
-    const int iy_min = std::max(0, std::min(ny+4, centre_iy - radius_y));
-    const int iy_max = std::max(0, std::min(ny+4, centre_iy + radius_y + 1));
-
-    // do the copy
-    D3D11_BOX src_box;
-    src_box.left = ix_min;
-    src_box.right = ix_max;
-    src_box.top = iy_min;
-    src_box.bottom = iy_max;
-    src_box.front = 0;
-    src_box.back = 1;
-    context->CopySubresourceRegion(m_psSimTexture[4].get(),  // dest texture (xflux -- being used here as scratch space)
-                                   0,  // subresource
-                                   ix_min,  // dest x
-                                   iy_min,  // dest y
-                                   0,  // dest z
-                                   m_psSimTexture[sim_idx].get(),  // src texture
-                                   0,  // subresource
-                                   &src_box);
-
-    // now we can set up the pixel shader to input from xflux texture,
-    // and write back to current state texture.
-
-    context->ClearState();
-
-    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context->IASetInputLayout(m_psLeftMouseInputLayout.get());
-
-    ID3D11Buffer *vert_buf = m_psLeftMouseVertexBuffer.get();
-    const UINT stride = 8;
-    const UINT offset = 0;
-    context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-
-    ID3D11Buffer *cst_buf = m_psLeftMouseConstantBuffer.get();
-    context->VSSetShader(m_psLeftMouseVertexShader.get(), 0, 0);
-    context->VSSetConstantBuffers(0, 1, &cst_buf);
-
-    D3D11_VIEWPORT vp;
-    memset(&vp, 0, sizeof(vp));
-    vp.Width = float(nx+4);
-    vp.Height = float(ny+4);
-    vp.MaxDepth = 1;
-    context->RSSetViewports(1, &vp);
-
-    ID3D11ShaderResourceView *tex_views[] = { m_psSimTextureView[4].get(), m_psBottomTextureView.get() };
-    context->PSSetShader(m_psLeftMousePixelShader.get(), 0, 0);
-    context->PSSetConstantBuffers(0, 1, &cst_buf);
-    context->PSSetShaderResources(0, 2, &tex_views[0]);
-
-    ID3D11RenderTargetView * rtv = m_psSimRenderTargetView[sim_idx].get();
-    context->OMSetRenderTargets(1, &rtv, 0);
-
-    context->Draw(MOUSE_PICK_NUM_TRIANGLES * 3, 0);
+    MapTexture map(*context, *m_gaugeStaging.get());
+    writeGaugeCsv(fileName, first, count, time, step, map, true, nx);
 }
 
-void ShallowWaterEngine::raiseLowerTerrain(float world_x, float world_y, float dt)
+bool ShallowWaterEngine::addGaugeAtPixel(int mouse_x, int mouse_y)
 {
-    // Do this on CPU as it is the easiest way -- just want to get this code written
-    // quickly, don't care about efficiency at this point :)
+    if (mouse_x < 0 || mouse_y < 0 || mouse_x >= vp_width || mouse_y >= vp_height)
+        return false;
+    if (initSetting.countOfGauges >= InitSetting::MAX_NUM_GAUGE)
+        throw std::runtime_error("Maximum number of gauges reached");
 
-    const float W = GetSetting("valley_width");
-    const float L = GetSetting("valley_length");
-    const int nx = GetIntSetting("mesh_size_x");
-    const int ny = GetIntSetting("mesh_size_y");
-    const float dx = W / (nx-1);
-    const float dy = L / (ny-1);
-    const float brush_radius = GetSetting("left_mouse_radius") * 2; // *2 to account for 'gaussian' nature of brush
-    float strength = GetSetting("left_mouse_strength");
-    const int action = GetIntSetting("left_mouse_action");
-    float displacement;
-    if (action == LM_LOWER_TERRAIN) displacement = -strength*dt; else displacement = strength*dt;
+    float wx, wy, wz, h, u, v, bed;
+    if (!mousePick(mouse_x, mouse_y, wx, wy, wz, h, u, v, bed))
+        return false;
+    const float W = GetSetting("valley_width"), L = GetSetting("valley_length");
+    const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
+    const int i = 2 + int(std::lround((double(wx)/W + 0.5)*(nx-1)));
+    const int j = 2 + int(std::lround(double(wy)/L*(ny-1)));
+    if (i < 2 || i > nx+1 || j < 2 || j > ny+1) return false;
+    double lon = 0.0, lat = 0.0;
+    if (initSetting.gaugesAreGeo && !TerrainGetCellLonLat(i, j, lon, lat))
+        return false;
 
-    const float world_to_idx_x_scale = (nx-1)/W;
-    const float world_to_idx_x_bias = (nx+4)/2.0f;
-    const float world_to_idx_y_scale = (ny-1)/L;
-    const float world_to_idx_y_bias = 2.5f;
+    const int id = initSetting.countOfGauges;
+    // Legacy CML stations had implicit names.
+    while (int(initSetting.gaugeNames.size()) < id)
+        initSetting.gaugeNames.push_back("G" + std::to_string(initSetting.gaugeNames.size()+1));
+    int serial = initSetting.nextInteractiveGaugeId;
+    std::string name;
+    do {
+        name = "Gauge_new_" + std::to_string(serial++);
+    } while (std::find(initSetting.gaugeNames.begin(),initSetting.gaugeNames.end(),name) != initSetting.gaugeNames.end());
 
-    const int centre_ix = int(world_to_idx_x_scale * world_x + world_to_idx_x_bias);
-    const int centre_iy = int(world_to_idx_y_scale * world_y + world_to_idx_y_bias);
-    const int radius_x = int(world_to_idx_x_scale * brush_radius) + 3;  // safety margin
-    const int radius_y = int(world_to_idx_y_scale * brush_radius) + 3;
-
-    const int ix_min = std::max(0, std::min(nx+4, centre_ix - radius_x));   // inclusive
-    const int ix_max = std::max(0, std::min(nx+4, centre_ix + radius_x + 1));  // exclusive
-    const int iy_min = std::max(0, std::min(ny+4, centre_iy - radius_y));
-    const int iy_max = std::max(0, std::min(ny+4, centre_iy + radius_y + 1));
-
-    D3D11_BOX src_box;
-    src_box.left = ix_min;
-    src_box.right = ix_max;
-    src_box.top = iy_min;
-    src_box.bottom = iy_max;
-    src_box.front = 0;
-    src_box.back = 1;
-    context->CopySubresourceRegion(m_psFullSizeStagingTexture.get(),
-                                   0,  // subresource
-                                   ix_min,  // dest x
-                                   iy_min,  // dest y
-                                   0,  // dest z
-                                   m_psSimTexture[sim_idx].get(),  // src texture -- current state
-                                   0,  // subresource
-                                   &src_box);
-
-    {
-        MapTexture m(*context, *m_psFullSizeStagingTexture);
-
-        for (int iy = iy_min; iy < iy_max; ++iy) {
-
-            // have to be careful about the exact definitions of BX, BY, BA (see terrain_heightfield.cpp)
-            // (Water level w must be brought up in line with BA)
-
-            const float wy_plus = (iy + 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-            const float wy_minus = (iy - 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-
-            char * row_ptr = static_cast<char*>(m.msr.pData) + m.msr.RowPitch * iy;
-
-            for (int ix = ix_min; ix < ix_max; ++ix) {
-
-                const float wx_plus = (ix + 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-                const float wx_minus = (ix - 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-
-                const float plus_plus = GaussianBrush(wx_plus, wy_plus, brush_radius) * displacement;
-                const float plus_minus = GaussianBrush(wx_plus, wy_minus, brush_radius) * displacement;
-                const float minus_plus = GaussianBrush(wx_minus, wy_plus, brush_radius) * displacement;
-                const float minus_minus = GaussianBrush(wx_minus, wy_minus, brush_radius) * displacement;
-
-                float * ptr = reinterpret_cast<float*>(row_ptr) + 4 * ix;
-
-                *ptr += (plus_plus + plus_minus + minus_plus + minus_minus) / 4;
-            }
-        }
+    if (!initSetting.tomlCase && initSetting.interactiveGaugeOutput.empty()) {
+        const std::string directory = (initSetting.logPath.empty() || initSetting.logPath == "NA")
+            ? initSetting.initCMLName.substr(0, initSetting.initCMLName.find_last_of("/\\")+1)
+            : initSetting.logPath + "/";
+        initSetting.interactiveGaugeOutput = directory + "gauges_ts.csv";
     }
+    initSetting.logGauges[id] = Point(j,i);
+    if (initSetting.gaugesAreGeo) initSetting.logGaugeLonLat[id] = GeoPoint(lon,lat);
+    initSetting.gaugeNames.push_back(name);
+    ++initSetting.countOfGauges;
+    ++initSetting.interactiveGaugeCount;
+    const bool previousLogging = initSetting.doLog;
+    const int previousLogStep = initSetting.logStep;
+    if (initSetting.tomlCase) initSetting.doLog = true;
+    if (initSetting.logStep <= 0) initSetting.logStep = 100;
 
-    context->CopySubresourceRegion(m_psSimTexture[sim_idx].get(),  // dest texture
-                                   0,  // subresource
-                                   ix_min,  // dest x
-                                   iy_min,  // dest y
-                                   0,  // dest z
-                                   m_psFullSizeStagingTexture.get(),  // src texture
-                                   0,  // subresource
-                                   &src_box);
-
-    // Now we are going to update the in-memory copy of BottomTexture and
-    // upload it to the GPU via UpdateSubresource.
-
-    for (int iy = iy_min; iy < iy_max; ++iy) {
-
-        const float wy_plus = (iy + 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-        const float wy_minus = (iy - 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-
-        BottomEntry * row_ptr = &g_bottom[iy * (nx+4)];
-
-        for (int ix = ix_min; ix < ix_max; ++ix) {
-
-            const float wx_plus = (ix + 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-            const float wx_minus = (ix - 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-
-            const float plus_plus = GaussianBrush(wx_plus, wy_plus, brush_radius) * displacement;
-            const float plus_minus = GaussianBrush(wx_plus, wy_minus, brush_radius) * displacement;
-            const float minus_plus = GaussianBrush(wx_minus, wy_plus, brush_radius) * displacement;
-            const float minus_minus = GaussianBrush(wx_minus, wy_minus, brush_radius) * displacement;
-
-            BottomEntry * ptr = row_ptr + ix;
-
-            ptr->BX += (plus_plus + plus_minus)/2;
-            ptr->BY += (plus_plus + minus_plus)/2;
-            ptr->BA += (plus_plus + plus_minus + minus_plus + minus_minus)/4;
-        }
+    try {
+        // Record the displayed state immediately, including during pause.
+        recordGaugeSnapshot(m_psSimTexture[sim_idx].get(), total_time, std::max(0, timestep_count-1));
+    } catch (...) {
+        --initSetting.countOfGauges;
+        --initSetting.interactiveGaugeCount;
+        initSetting.gaugeNames.pop_back();
+        initSetting.doLog = previousLogging;
+        initSetting.logStep = previousLogStep;
+        throw;
     }
-
-    context->UpdateSubresource(m_psBottomTexture.get(),  // dest texture
-                               0,  // subresource
-                               &src_box,  // dest box
-                               &g_bottom[iy_min * (nx+4) + ix_min],  // src data
-                               (nx+4) * 4 * sizeof(float),   // row pitch
-                               0);  // depth pitch (unused)
-
-    // more crappy copy paste code...
-
-    for (int iy = iy_min; iy < iy_max; ++iy) {
-
-        const float wy_plus = (iy + 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-        const float wy_minus = (iy - 0.5f - world_to_idx_y_bias) / world_to_idx_y_scale - world_y;
-
-        TerrainEntry * row_ptr = &g_terrain_heightfield[iy * (nx+4)];
-
-        for (int ix = ix_min; ix < ix_max; ++ix) {
-
-            const float wx_plus = (ix + 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-            const float wx_minus = (ix - 0.5f - world_to_idx_x_bias) / world_to_idx_x_scale - world_x;
-
-            const float plus_plus = GaussianBrush(wx_plus, wy_plus, brush_radius) * displacement;
-            const float plus_minus = GaussianBrush(wx_plus, wy_minus, brush_radius) * displacement;
-            const float minus_plus = GaussianBrush(wx_minus, wy_plus, brush_radius) * displacement;
-            const float minus_minus = GaussianBrush(wx_minus, wy_minus, brush_radius) * displacement;
-
-            TerrainEntry * ptr = row_ptr + ix;
-
-            ptr->B += (plus_plus + plus_minus + minus_plus + minus_minus)/4;
-            ptr->dBdx += (plus_plus + plus_minus - minus_plus - minus_minus) / (2*dx);
-            ptr->dBdy += (plus_plus + minus_plus - plus_minus - minus_minus) / (2*dy);
-        }
-    }
-
-    context->UpdateSubresource(m_psTerrainTexture.get(),  // dest texture
-                               0,  // subresource
-                               &src_box,  // dest box
-                               &g_terrain_heightfield[iy_min * (nx+4) + ix_min],  // src data
-                               (nx+4) * 3 * sizeof(float),   // row pitch
-                               0);  // depth pitch (unused)
-
-	if (initSetting.isBoussinesq){ // jewon boussinesq
-	createTridiagonalCoefTextures();
-	}
+    initSetting.nextInteractiveGaugeId = serial;
+    return true;
 }
-
 
 void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
 {
@@ -6064,74 +5884,6 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
 }
 
 
-
-void ShallowWaterEngine::setupMousePicking()
-{
-    // create shaders
-    Coercri::ComPtrWrapper<ID3DBlob> bytecode;
-    CreateVertexShader(device, (initSetting.exePath + "/shaders/left_mouse.hlsl").c_str(), "LeftMouseVertexShader", bytecode, m_psLeftMouseVertexShader);
-    CreatePixelShader(device, (initSetting.exePath + "/shaders/left_mouse.hlsl").c_str(), "LeftMousePixelShader", m_psLeftMousePixelShader);
-
-    // create input layout
-    D3D11_INPUT_ELEMENT_DESC layout[] = {
-        { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }
-    };
-
-    ID3D11InputLayout *input_layout = 0;
-    HRESULT hr = device->CreateInputLayout(&layout[0],
-                                           1,
-                                           bytecode->GetBufferPointer(),
-                                           bytecode->GetBufferSize(),
-                                           &input_layout);
-    if (FAILED(hr)) {
-        throw Coercri::DXError("CreateInputLayout failed", hr);
-    }
-    m_psLeftMouseInputLayout.reset(input_layout);
-
-    // create a vertex buffer for a circle of radius 1.
-    std::vector<LeftMouseVertex> buf(MOUSE_PICK_NUM_TRIANGLES * 3);
-    const float d_theta = 2*PI/MOUSE_PICK_NUM_TRIANGLES;
-    for (int i = 0; i < MOUSE_PICK_NUM_TRIANGLES; ++i) {
-        const float theta = d_theta * i;
-        const float theta2 = d_theta * (i+1);
-
-        buf[3*i].x = 0;
-        buf[3*i].y = 0;
-
-        buf[3*i+1].x = cos(theta);
-        buf[3*i+1].y = sin(theta);
-
-        buf[3*i+2].x = cos(theta2);
-        buf[3*i+2].y = sin(theta2);
-    }
-
-    D3D11_BUFFER_DESC bd;
-    memset(&bd, 0, sizeof(bd));
-    bd.ByteWidth = sizeof(LeftMouseVertex) * MOUSE_PICK_NUM_TRIANGLES * 3;
-    bd.Usage = D3D11_USAGE_IMMUTABLE;
-    bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-
-    D3D11_SUBRESOURCE_DATA sd;
-    memset(&sd, 0, sizeof(sd));
-    sd.pSysMem = &buf[0];
-
-    ID3D11Buffer *pBuffer = 0;
-    hr = device->CreateBuffer(&bd, &sd, &pBuffer);
-    if (FAILED(hr)) {
-        throw Coercri::DXError("Failed to create left mouse vertex buffer", hr);
-    }
-    m_psLeftMouseVertexBuffer.reset(pBuffer);
-
-    // create the constant buffer.
-    bd.ByteWidth = RoundUpTo16(sizeof(LeftMouseConstBuffer));
-    bd.Usage = D3D11_USAGE_DEFAULT;
-    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    hr = device->CreateBuffer(&bd, 0, &pBuffer);
-    if (FAILED(hr)) {
-        throw Coercri::DXError("Failed to create constant buffer", hr);
-    }
-    m_psLeftMouseConstantBuffer.reset(pBuffer);
-}
 
 float ShallowWaterEngine::getWaterHeight(float world_x, float world_y)
 {

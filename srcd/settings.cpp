@@ -60,9 +60,6 @@ Setting g_settings[] =
         // name, unit, type, min, max, default
 
 		{ "Dash", "", S_NEW_TAB },
-        { "left_mouse_action", "", S_LEFT_MOUSE_DROPDOWN, R_NONE, 0, 4, 0 },
-        { "left_mouse_radius", "", S_SLIDER, R_NONE, 1, 25, 5 },
-        { "left_mouse_strength", "", S_SLIDER, R_NONE, 1, 50, 10 },
         { "" },
 
         //{ "mass", "kg", S_LABEL },
@@ -225,7 +222,7 @@ Setting g_settings[] =
 
         { "graphics", "", S_NEW_TAB },
 		{""},
-		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, PHOTOREALISTIC, JET_X_COLORMAP, BLUE_WHITE_RED_COLORMAP },
+		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, PHOTOREALISTIC, JET_X_COLORMAP, DEFAULT_COLORMAP },
         { "Water Transparency", "", S_SLIDER, R_NONE, 0, 1, 0.35 },
 		{ "Shading Variable", "", S_WATER_SURFACE_SHADING_VARIABLE, R_NONE, 0, 3, 0 },
 		{ "Colormap Max", "", S_SLIDER, R_NONE, -2.0, 2.0, 0.3 },
@@ -242,7 +239,7 @@ Setting g_settings[] =
 		{ "Vertical Scale", "", S_SLIDER, R_NONE, 1, 100 },
 		{""},
 		{ "Inundated Area", "", S_CHECKBOX, R_NONE, 0, 1 },
-		{ "Flow Depth", "", S_SLIDER, R_NONE, 0.0001, 0.3 },
+		{ "Inundation threshold", "", S_SLIDER, R_NONE, 0.0001, 1.0, 1.0 },
 		{""},
 		{ "fov", "deg", S_SLIDER, R_NONE, 1, 150 },
         { "sun_alt", "deg", S_SLIDER, R_NONE, 0, 90 },

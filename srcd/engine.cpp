@@ -5128,7 +5128,7 @@ void ShallowWaterEngine::fillUniformTimeSeriesMainMemoryBuffer ()
 }
 
 inline bool isTerraingTextureColormap(int t){
-	return t == TERRAIN_COLORMAP || t == TERRAIN_CONTOURS || t == TERRAIN_TOPO;
+	return t == TERRAIN_BUKAVU || t == TERRAIN_OLERON || t == TERRAIN_TOPO;
 }
 // update the constant buffers given current settings
 void ShallowWaterEngine::fillConstantBuffers()
@@ -5455,11 +5455,11 @@ void ShallowWaterEngine::loadTerrainShading(int shading)
 
 	std::string shading_filename;
     switch (NormalizeTerrainTexture(shading)) {
-    case TERRAIN_COLORMAP:
-        shading_filename = "Colormap.bmp";
+    case TERRAIN_BUKAVU:
+        shading_filename = "bukavu.bmp";
         break;
-    case TERRAIN_CONTOURS:
-        shading_filename = "Contours.bmp";
+    case TERRAIN_OLERON:
+        shading_filename = "oleron.bmp";
         break;
     case TERRAIN_CUSTOM:
         shading_filename = "Custom.bmp";
@@ -5495,21 +5495,21 @@ void ShallowWaterEngine::loadColormap(int shading)
     case JET:
         shading_filename = "jet.bmp";
         break;
-    case ZEBRA:
-		shading_filename = "zebra.bmp";
+    case ROMA_R_COLORMAP:
+		shading_filename = "roma_r.bmp";
         break;
 	case CUSTOM:
 		shading_filename = "custom.bmp";
         break;
-    case BLUE_COLORMAP:
-        shading_filename = "blue.bmp";
+    case BALANCE_COLORMAP:
+        shading_filename = "balance.bmp";
         break;
-    case JET_X_COLORMAP:
-        shading_filename = "jetX.bmp";
+    case VIK_COLORMAP:
+        shading_filename = "vik.bmp";
         break;
-    case DEFAULT_COLORMAP:
+    case RDBU_R_COLORMAP:
     default:
-        shading_filename = "Default.bmp";
+        shading_filename = "RdBu_r.bmp";
         break;
     }
     std::ifstream str((initSetting.exePath + "/graphics/colormaps/" + shading_filename).c_str(), std::ios::binary);

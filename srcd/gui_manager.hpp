@@ -72,7 +72,8 @@ private:
     // Detached controls use a second ImGui context for the simulation overlay.
     ImGuiContext* colorbarContext = nullptr;
     float colorbarX = 12.0f, colorbarY = 12.0f;
-    float colorbarWidth = 420.0f, colorbarHeight = 184.0f;
+    float colorbarWidth = 420.0f, colorbarHeight = 130.0f;
+    bool colorbarEnabled = false;
     bool colorbarReposition = true, colorbarVisible = false;
     HWND popup = nullptr;
     bool switchHost = false;

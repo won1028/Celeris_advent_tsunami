@@ -222,7 +222,7 @@ Setting g_settings[] =
 
         { "graphics", "", S_NEW_TAB },
 		{""},
-		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, PHOTOREALISTIC, JET_X_COLORMAP, DEFAULT_COLORMAP },
+		{ "Surface Shading", "", S_WATER_SURFACE_SHADING, R_NONE, PHOTOREALISTIC, VIK_COLORMAP, RDBU_R_COLORMAP },
         { "Water Transparency", "", S_SLIDER, R_NONE, 0, 1, 0.35 },
 		{ "Shading Variable", "", S_WATER_SURFACE_SHADING_VARIABLE, R_NONE, 0, 3, 0 },
 		{ "Colormap Max", "", S_SLIDER, R_NONE, -2.0, 2.0, 0.3 },

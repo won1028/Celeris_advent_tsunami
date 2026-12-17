@@ -74,26 +74,26 @@ enum ResetType {
 
 enum ShadingOptions{
     PHOTOREALISTIC = 0,
-    DEFAULT_COLORMAP = 1,
+    RDBU_R_COLORMAP = 1,
     PARULA,
     JET,
-    ZEBRA,
+    ROMA_R_COLORMAP,
     CUSTOM,
-    BLUE_COLORMAP,
-    JET_X_COLORMAP
+    BALANCE_COLORMAP,
+    VIK_COLORMAP
 };
 
 // Start the terrain texture list at 6, with Topo as the first option.
 enum TerrainShadingOptions {
     TERRAIN_TOPO = 6,
-    TERRAIN_COLORMAP,
-    TERRAIN_CONTOURS,
+    TERRAIN_BUKAVU,
+    TERRAIN_OLERON,
     TERRAIN_CUSTOM
 };
 
 inline ShadingOptions NormalizeSurfaceShading(int type) {
-    return (type >= PHOTOREALISTIC && type <= JET_X_COLORMAP)
-        ? static_cast<ShadingOptions>(type) : DEFAULT_COLORMAP;
+    return (type >= PHOTOREALISTIC && type <= VIK_COLORMAP)
+        ? static_cast<ShadingOptions>(type) : RDBU_R_COLORMAP;
 }
 
 inline int NormalizeTerrainTexture(int type) {
@@ -246,7 +246,7 @@ struct SurfaceShadingSetting{
 
 
 	SurfaceShadingSetting(){
-		type = DEFAULT_COLORMAP;
+		type = RDBU_R_COLORMAP;
 		shadingVariable = 0; // 0 is eta
         transparency = 0.35f;
 		autoColormap = false;

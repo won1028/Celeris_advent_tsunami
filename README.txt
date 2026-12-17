@@ -148,11 +148,16 @@ conditions (e.g. periodic exchange or sponge damping).
   legacy CML cases also use the loading window without a timing CSV.
   Closing the loading window with X exits the application immediately.
 * graphics and camera: see the example for colormap and grid settings.
-  The simulation viewport has a draggable, resizable Colorbars window.
-  Surface and terrain legends share aligned quartile ticks, update with the
+  Use Cbar On / Cbar Off next to Fixed view to show or hide the draggable,
+  resizable, titleless colorbar overlay (hidden at startup). The surface
+  legend uses two decimal places; terrain ticks are whole metres. Both
+  legends share aligned bar endpoints and update with the
   active display limits and reuse the renderer's palette textures. Terrain
   uses the same sea-level-centered color mapping as the terrain shader.
   The legend remains on the simulation viewport when controls are detached.
+  Surface palettes: RdBu_r (default, 1), Uniform water (0), Parula (2),
+  Jet (3), roma_r (4), Custom (5), balance (6), vik (7). Terrain palettes:
+  topo (default, 6), bukavu (7), oleron (8), Custom (9).
   For a manual camera set camera.auto = false and specify x, y, z, pitch,
   yaw (angles in radians) and fov_deg.
   

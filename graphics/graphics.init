@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <graphics>
 	<vertical scale = 1></vertical>
-	<!-- Uniform water = 0, Default = 1, Parula = 2, Jet = 3, Zebra = 4, Custom = 5, Blue = 6, JetX = 7 -->
+	<!-- Uniform water = 0, RdBu_r = 1, Parula = 2, Jet = 3, roma_r = 4, Custom = 5, balance = 6, vik = 7 -->
 	<!-- Water transparency: 0 = opaque, 1 = completely transparent -->
 	<surfaceShading type = 1 transparency = 0.35>
 		
@@ -14,7 +14,7 @@
 		<drylandDepthOfInundation auto = true value = 1.0 max = 1></drylandDepthOfInundation>
 	</surfaceShading>
 	
-	<!-- Topo = 6, Colormap = 7, Contours = 8, Custom = 9. Removed texture IDs 0-5 use Topo. -->
+	<!-- topo = 6, bukavu = 7, oleron = 8, Custom = 9. Removed texture IDs 0-5 use Topo. -->
 	<terrainTexture type = 6>
 		<colormap auto = true min = -1 max = 1></colormap>
 	</terrainTexture>

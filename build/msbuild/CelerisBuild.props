@@ -5,8 +5,11 @@
     <IntDir>$(RepoRoot)build\out\$(MSBuildProjectName)\</IntDir>
     <OutDir>$(RepoRoot)build\out\lib\</OutDir>
     <OutDir Condition="'$(ConfigurationType)'=='Application'">$(RepoRoot)</OutDir>
-    <IncludePath>$(DXSDK_DIR)\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>$(DXSDK_DIR)\Lib\x64;$(LibraryPath)</LibraryPath>
+    <!-- Windows SDK headers/libraries take precedence over the June 2010 SDK.
+         WIC needs the modern D2D/DXGI declarations; legacy D3DX and XNAMath
+         remain available as fallbacks. -->
+    <IncludePath>$(IncludePath);$(DXSDK_DIR)\Include</IncludePath>
+    <LibraryPath>$(LibraryPath);$(DXSDK_DIR)\Lib\x64</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

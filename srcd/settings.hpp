@@ -449,7 +449,7 @@ struct InitSetting {
     bool tomlCase = false, fullDomainLog = false, saveMaxWave = true;
     bool debugEnabled = false; // Startup timing CSV and full-grid ghost-cell output (TOML [debug]).
     bool saveInitialEta = true;
-    bool fullDomainHuHv = true;
+    bool fullDomainHuHv = false, rangeHuHv = false;
     int fullDomainStep = 100, rangeLogStep = 100;
     std::string sharedTimePrefix;
     std::string gaugeOutput, fullDomainOutput;

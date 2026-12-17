@@ -329,9 +329,10 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const bool rangesEnabled = !groupedRanges || c.value("output.ranges.enabled", false);
     const auto stepKey = groupedRanges ? "output.ranges.log_step" : "output.range_log_step";
     s.rangeLogStep = c.integer(stepKey,s.logStep,1,2147483647);
+    s.rangeHuHv = c.value(groupedRanges ? "output.ranges.huhv" : "output.range_huhv",false);
     c.records(groupedRanges ? "output.ranges.regions" : "output.ranges", [&](Config& range) {
         require(s.countOfRanges < InitSetting::MAX_NUM_RANGE, "Too many output ranges");
-        const std::string path = resolve(outputBase,range.str("output_file","range.cbf"));
+        const std::string path = resolve(outputBase,range.str("output_file","range.csv"));
         const bool geo = range.table->contains("lon_min") || range.table->contains("lon_max") ||
                          range.table->contains("lat_min") || range.table->contains("lat_max");
         if (geo) {
@@ -416,7 +417,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
         s.sharedTimePrefix.clear();
     }
     s.fullDomainStep=c.integer(full+"log_step",100,1,2147483647);
-    s.fullDomainHuHv=c.value(full+"huhv",true);
+    s.fullDomainHuHv=c.value(full+"huhv",false);
     c.str(full+"output_file"); // accept old TOML key; output name is fixed
     s.fullDomainOutput=resolve(outputBase,"output_full.csv");
     s.saveInitialEta=c.value(outputSection("eta_init", "eta_init")+"enabled",true);

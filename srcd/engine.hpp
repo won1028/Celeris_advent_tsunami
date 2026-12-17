@@ -345,6 +345,7 @@ private:
     ULONGLONG lastMaxWaveSave = 0;
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_gaugeStaging;
     float total_time;
+    double matrixOutputTime = 0; // Accurate elapsed time for snapshot labels (solver clock unchanged).
 	int myTimestep_count;
 
     // viewport/camera state

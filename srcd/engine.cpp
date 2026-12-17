@@ -48,6 +48,7 @@
 #include <climits>
 #include <map>
 #include <iomanip>
+#include <locale>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -101,6 +102,7 @@
 
 #if defined(DUMP_TO_FILE) || defined(RUN_CHECKS)
 #include <iomanip>
+#include <locale>
 #endif
 
 namespace {
@@ -701,7 +703,6 @@ namespace {
     }
 
     std::map<std::string,std::string> runPaths;
-    std::map<std::string,std::uint64_t> outputRows;
     struct GaugeCsvState {
         int columns = 0;
         int lastStep = -1;
@@ -830,76 +831,133 @@ namespace {
         state.lastStep = step;
     }
 
-    // Keep exactly six requested columns; the sidecar identifies the row block
-    // for each simulation time. first_data_row is zero-based, excluding header.
-    void writeFullCsv(const std::string& path, int step, float time,
-                      const MapTexture& map, int nx, int ny)
-    {
-        const auto stem = path.substr(0,path.size()-extensionOf(path).size());
-        const auto base = runBase("full",stem,{".csv",".index.csv"});
-        auto& first = outputRows[base];
-        std::ofstream out(base + ".csv",std::ios::app);
-        if (!out) throw std::runtime_error("Cannot open " + base + ".csv");
-        if (first == 0)
-            out << (initSetting.fullDomainHuHv ? "x,y,eta,h,hu,hv\n" : "x,y,eta,h,u,v\n");
-        out << std::setprecision(9);
-        const GridOutputExtent extent(nx, ny);
-        for (int j=extent.offset; j<extent.offset+extent.ny; ++j)
-        for (int i=extent.offset; i<extent.offset+extent.nx; ++i) {
-            const float* p = mappedCell(map,i,j);
-            const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
-            const float h = std::max(0.0f,p[0]-bed);
-            const float a = initSetting.fullDomainHuHv ? p[1] : CalcU(h,p[1]);
-            const float b = initSetting.fullDomainHuHv ? p[2] : CalcU(h,p[2]);
-            // Keep physical (0,0) fixed; ghost indices are -2,-1 and nx,nx+1.
-            out << i-2 << ',' << j-2 << ',' << outputEta(p[0],bed) << ','
-                << h << ',' << a << ',' << b << '\n';
+    // The same matrix writer accepts both the contiguous CPU initial state and
+    // a GPU staging texture, whose rows may include alignment padding.
+    struct OutputGridView {
+        const void* data;
+        size_t rowPitch;
+        const float* cell(int i, int j) const
+        {
+            const char* row = static_cast<const char*>(data) + size_t(j)*rowPitch;
+            return reinterpret_cast<const float*>(row) + 4*i;
         }
-        out.close();
-        if (!out) throw std::runtime_error("Cannot finish " + base + ".csv");
-        std::ofstream index(base + ".index.csv",std::ios::app);
-        if (!index) throw std::runtime_error("Cannot open " + base + ".index.csv");
-        if (first == 0) index << "time,timestep,first_data_row,row_count,nx,ny\n";
-        const std::uint64_t count = std::uint64_t(extent.nx)*extent.ny;
-        index << std::setprecision(9) << time << ',' << step << ',' << first << ','
-              << count << ',' << extent.nx << ',' << extent.ny << '\n';
-        index.close();
-        if (!index) throw std::runtime_error("Cannot finish " + base + ".index.csv");
-        first += count;
+    };
+
+    std::string snapshotTimeTag(double time)
+    {
+        // Use FP32-scale significant digits to avoid names such as
+        // 10.000000149s when dt is represented by a float.
+        std::ostringstream name;
+        name.imbue(std::locale::classic());
+        name << std::setprecision(7) << time << 's';
+        return name.str();
     }
 
-    void writeRangeCbf(const Range& range, int region, int step, float time,
-                       const MapTexture& map, int nx)
+    void writeMatrixCsv(const std::string& path, const std::string& role, int step,
+                        double time, float solverTime, const OutputGridView& grid, int nx, int ny,
+                        const Point& lo, const Point& hi, bool huhv, bool regional)
     {
-        const auto stem = range.name.substr(0,range.name.size()-extensionOf(range.name).size());
-        const auto base = runBase("range"+std::to_string(region),stem,{".index.csv"});
-        const auto path = reserveGroup(base+"_"+std::to_string(step),{".cbf"})+".cbf";
-        const int x0=range.bottomLeft.x,y0=range.bottomLeft.y;
-        const int x1=range.topRight.x,y1=range.topRight.y;
-        std::ofstream out(path);
-        if (!out) throw std::runtime_error("Cannot open "+path);
-        cbfHeader(out,x1-x0+1,y1-y0+1);
-        for (int j=y0;j<=y1;++j) for (int i=x0;i<=x1;++i) {
-            const float* p=mappedCell(map,i,j);
-            const float bed=g_bottom[size_t(j)*(nx+4)+i].BA;
-            out << outputEta(p[0],bed) << (i==x1 ? '\n' : '\t');
+        if (lo.x < 0 || lo.y < 0 || hi.x >= nx+4 || hi.y >= ny+4 ||
+            hi.x < lo.x || hi.y < lo.y)
+            throw std::runtime_error("Output matrix is outside the simulation texture");
+
+        const auto stem = path.substr(0,path.size()-extensionOf(path).size());
+        const auto base = runBase(role,stem,{".index.csv"});
+        const auto tag = "_" + snapshotTimeTag(time) + ".csv";
+        const std::string etaEnding = "_eta" + tag;
+        const std::string huEnding = "_hu" + tag;
+        const std::string hvEnding = "_hv" + tag;
+        std::vector<std::string> endings{etaEnding};
+        if (huhv) {
+            endings.push_back(huEnding);
+            endings.push_back(hvEnding);
         }
-        out.close();
-        if (!out) throw std::runtime_error("Cannot finish "+path);
-        std::ofstream index(base+".index.csv",std::ios::app|std::ios::ate);
-        if (!index) throw std::runtime_error("Cannot open "+base+".index.csv");
-        if (index.tellp()==std::streampos(0))
-            index << "time,timestep,file,x_start,y_start,nx,ny,lon_start,lat_start,lon_end,lat_end\n";
-        double lon0=0,lat0=0,lon1=0,lat1=0;
-        const bool geo=TerrainGetCellLonLat(x0,y0,lon0,lat0) &&
-                       TerrainGetCellLonLat(x1,y1,lon1,lat1);
-        index << std::setprecision(17) << time << ',' << step << ',' << csvField(path)
-              << ',' << x0-2 << ',' << y0-2 << ',' << x1-x0+1 << ',' << y1-y0+1 << ',';
-        if (geo) index << lon0 << ',' << lat0 << ',' << lon1 << ',' << lat1;
-        else index << ",,,";
-        index << '\n';
+        // Reserve the whole snapshot together; never overwrite prior results
+        // (including collisions caused by rounding a filename's time label).
+        const auto snapshot = reserveGroup(base,endings);
+        const auto etaPath = snapshot + etaEnding;
+        const auto huPath = huhv ? snapshot + huEnding : std::string();
+        const auto hvPath = huhv ? snapshot + hvEnding : std::string();
+
+        std::ofstream eta(etaPath), hu, hv;
+        eta.imbue(std::locale::classic());
+        eta << std::setprecision(9);
+        if (huhv) {
+            hu.open(huPath);
+            hv.open(hvPath);
+            hu.imbue(std::locale::classic());
+            hv.imbue(std::locale::classic());
+            hu << std::setprecision(9);
+            hv << std::setprecision(9);
+        }
+        if (!eta || (huhv && (!hu || !hv)))
+            throw std::runtime_error("Cannot open matrix snapshot: " + snapshot);
+
+        // Match CBF ordering: each row is one y, with x increasing across it.
+        // Pure numeric CSV: no coordinates, header, depth or trailing comma.
+        for (int j=lo.y; j<=hi.y; ++j) {
+            for (int i=lo.x; i<=hi.x; ++i) {
+                const float* p = grid.cell(i,j);
+                const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
+                const char sep = i==hi.x ? '\n' : ',';
+                eta << outputEta(p[0],bed) << sep;
+                if (huhv) {
+                    hu << p[1] << sep;
+                    hv << p[2] << sep;
+                }
+            }
+        }
+        eta.close();
+        if (huhv) {
+            hu.close();
+            hv.close();
+        }
+        if (!eta || (huhv && (!hu || !hv)))
+            throw std::runtime_error("Cannot finish matrix snapshot: " + snapshot);
+
+        // One sidecar per run, with one row per completed set of CSVs.
+        const auto indexPath = base + ".index.csv";
+        std::ofstream index(indexPath,std::ios::app|std::ios::ate);
+        if (!index) throw std::runtime_error("Cannot open " + indexPath);
+        index.imbue(std::locale::classic());
+        if (index.tellp()==std::streampos(0)) {
+            index << "time,timestep,file";
+            if (regional) index << ",x_start,y_start";
+            index << ",nx,ny";
+            if (regional) index << ",lon_start,lat_start,lon_end,lat_end";
+            index << ",hu_file,hv_file,snapshot_time\n";
+        }
+        // Preserve the existing solver timestamp for alignment with gauge logs.
+        index << std::setprecision(17) << solverTime << ',' << step << ',' << csvField(etaPath);
+        if (regional) index << ',' << lo.x-2 << ',' << lo.y-2;
+        index << ',' << hi.x-lo.x+1 << ',' << hi.y-lo.y+1;
+        if (regional) {
+            double lon0=0,lat0=0,lon1=0,lat1=0;
+            const bool geo=TerrainGetCellLonLat(lo.x,lo.y,lon0,lat0) &&
+                           TerrainGetCellLonLat(hi.x,hi.y,lon1,lat1);
+            if (geo) index << ',' << lon0 << ',' << lat0 << ',' << lon1 << ',' << lat1;
+            else index << ",,,,";
+        }
+        index << ',' << csvField(huPath) << ',' << csvField(hvPath) << ',' << time << '\n';
         index.close();
-        if (!index) throw std::runtime_error("Cannot finish "+base+".index.csv");
+        if (!index) throw std::runtime_error("Cannot finish " + indexPath);
+    }
+
+    void writeFullCsv(const std::string& path, int step, double time, float solverTime,
+                      const OutputGridView& grid, int nx, int ny)
+    {
+        const GridOutputExtent extent(nx,ny);
+        writeMatrixCsv(path,"full",step,time,solverTime,grid,nx,ny,
+                       Point(extent.offset,extent.offset),
+                       Point(extent.offset+extent.nx-1,extent.offset+extent.ny-1),
+                       initSetting.fullDomainHuHv,false);
+    }
+
+    void writeRangeCsv(const Range& range, int region, int step, double time, float solverTime,
+                       const OutputGridView& grid, int nx, int ny)
+    {
+        writeMatrixCsv(range.name,"range"+std::to_string(region),step,time,solverTime,grid,nx,ny,
+                       range.bottomLeft,range.topRight,initSetting.rangeHuHv,true);
     }
 
     // Intersect requested geographic bounds with physical grid centres.
@@ -930,7 +988,7 @@ namespace {
         }
     }
 
-	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, int step, bool gaugesDue, bool domainDue, bool rangesDue, bool sharedAxisDue)
+	void st_DumpToFile(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *tex, ID3D11Texture2D *gaugeStaging, int nx, int ny, float total_time, double matrixTime, int step, bool gaugesDue, bool domainDue, bool rangesDue, bool sharedAxisDue)
 	{ // Can get nx and ny using GetTextureSize(...)
         auto writeTimes = [total_time](const std::string& prefix) {
             std::ofstream model(prefix + ".txt", std::ios::app);
@@ -1003,16 +1061,17 @@ namespace {
             }
         }
         MapTexture m(*context, *target);
+        const OutputGridView grid{m.msr.pData,m.msr.RowPitch};
 
 		for (int r = 0; r < rangeCount; ++r){
 			const Range& range = rectangle(r);
             const auto path = rangePath(range);
             if (range.fullDomain) {
-                writeFullCsv(path,step,total_time,m,nx,ny);
+                writeFullCsv(path,step,matrixTime,total_time,grid,nx,ny);
                 continue;
             }
             if (toml) {
-                writeRangeCbf(range,r,step,total_time,m,nx);
+                writeRangeCsv(range,r,step,matrixTime,total_time,grid,nx,ny);
                 continue;
             }
             const auto fileName = logOutput("range" + std::to_string(r),path,toml);
@@ -1313,7 +1372,6 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
 {
     if (haveMaxWave || maxWaveDirty) dumpMaxWaveToFile();
     runPaths.clear();
-    outputRows.clear();
     gaugeCsvStates.clear();
     haveMaxWave = false;
     maxWaveDirty = false;
@@ -1338,6 +1396,7 @@ void ShallowWaterEngine::remesh(ResetType reset_type)
 	myTimestep_count = 0;
 	initSetting.initialized_timesteps = false;
 	total_time = 0;
+    matrixOutputTime = 0;
 
 }
 int ShallowWaterEngine::st_getCountOfMatrices(int n){   //returns the number of matrices for Cyclic Reduction
@@ -1763,12 +1822,12 @@ void ShallowWaterEngine::timestep()
 	*/
 	//timer->sleepMsec(1000.0f*myDelay);
 
-    if (timestep_count == 1 && total_time == 0 && initSetting.tomlCase &&
-        (initSetting.fullDomainLog || initSetting.doLog || initSetting.countOfRanges>0)) {
+    // Initial full/range matrices were written directly from the CPU state.
+    // Gauges are resolved/placed after initialization, so keep their t=0 readback.
+    if (timestep_count == 1 && total_time == 0 && initSetting.tomlCase && initSetting.doLog) {
         st_DumpToFile(context,m_psFullSizeStagingTexture.get(),m_psSimTexture[sim_idx].get(),
                       m_gaugeStaging.get(),GetIntSetting("mesh_size_x"),GetIntSetting("mesh_size_y"),
-                      0,0,initSetting.doLog,initSetting.fullDomainLog,
-                      initSetting.countOfRanges>0,false);
+                      0,0,0,true,false,false,false);
     }
     if (timestep_count == 1 && total_time == 0 && !initSetting.tomlCase &&
         initSetting.interactiveGaugeCount > 0)
@@ -2468,6 +2527,7 @@ void ShallowWaterEngine::timestep()
 	if (timeScheme == predictor || timeScheme == predictor_adaptive || timeScheme == euler)
 	{
         const float stepEnd = total_time + current_timestep;
+        matrixOutputTime += double(current_timestep);
         applyDueRuptures(stepEnd,1-sim_idx);
         if (initSetting.saveMaxWave) accumulateMaxEta(1-sim_idx);
 		//// Dumping to file ////
@@ -2478,7 +2538,7 @@ void ShallowWaterEngine::timestep()
         const bool sharedAxisDue = !initSetting.sharedTimePrefix.empty() &&
                                    timestep_count % initSetting.rangeLogStep == 0;
         if (gaugesDue || domainDue || rangesDue || sharedAxisDue) {
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, stepEnd, timestep_count, gaugesDue, domainDue, rangesDue, sharedAxisDue);
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, stepEnd, matrixOutputTime, timestep_count, gaugesDue, domainDue, rangesDue, sharedAxisDue);
 			//myfile.close();
 		}
         if (!initSetting.tomlCase && initSetting.interactiveGaugeCount > 0 &&
@@ -4396,6 +4456,17 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
         }
     }
 	fileIn.close();
+
+    // Write t=0 directly from the finished CPU state, before uploading it or
+    // repurposing ic for eta_max. This avoids a redundant full GPU readback.
+    if (initSetting.tomlCase && (initSetting.fullDomainLog || initSetting.countOfRanges>0)) {
+        progress.next("Writing initial full/range matrix CSVs (CPU)...");
+        const OutputGridView grid{&ic[0],size_t(nx+4)*4*sizeof(float)};
+        for (int r=0; r<initSetting.countOfRanges; ++r)
+            writeRangeCsv(initSetting.logRange[r],r,0,0,0,grid,nx,ny);
+        if (initSetting.fullDomainLog)
+            writeFullCsv(initSetting.fullDomainOutput,0,0,0,grid,nx,ny);
+    }
 
     // Record the actual initial state before any solver step modifies it.
     if (initSetting.saveInitialEta) {

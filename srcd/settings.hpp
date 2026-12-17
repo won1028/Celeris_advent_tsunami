@@ -446,6 +446,7 @@ struct InitSetting {
     bool hasDomainGeo = false;
     double minLonDeg = 0, minLatDeg = 0, dLonDeg = 0, dLatDeg = 0;
     bool tomlCase = false, fullDomainLog = false, saveMaxWave = true;
+    bool debugEnabled = false; // Optional startup timing CSV (TOML [debug]).
     bool saveInitialEta = true;
     bool fullDomainHuHv = true;
     int fullDomainStep = 100, rangeLogStep = 100;

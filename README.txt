@@ -142,6 +142,11 @@ conditions (e.g. periodic exchange or sponge damping).
   values, ordered west to east and south to north without ghost cells.
   eta = w - still_water_elevation_m; cells above still water that are dry
   have zero eta, not the elevation of the land.
+* [debug]: enabled = true saves startup_timing.csv alongside the case input,
+  with stage start/end times, durations and total startup time. Existing
+  reports are not overwritten. Defaults to false (loading window only);
+  legacy CML cases also use the loading window without a timing CSV.
+  Closing the loading window with X exits the application immediately.
 * graphics and camera: see the example for colormap and grid settings.
   For a manual camera set camera.auto = false and specify x, y, z, pitch,
   yaw (angles in radians) and fov_deg.

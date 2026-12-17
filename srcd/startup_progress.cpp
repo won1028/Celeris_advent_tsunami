@@ -59,21 +59,23 @@ namespace {
     }
 
     LRESULT CALLBACK LoadingWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-        // The loading window is informational; closing it must not stop the run.
+        // X cancels startup and exits the entire application, not just this window.
+        // Do not call finish() here: this is the loading thread and would join itself.
         if (msg == WM_CLOSE) {
-            ShowWindow(hwnd, SW_HIDE);
+            ExitProcess(0);
             return 0;
         }
         return DefWindowProcA(hwnd, msg, wp, lp);
     }
 
-    void setFont(HWND control, int stockFont) {
+    void setFont(HWND control, HFONT font) {
         if (control)
-            SendMessageA(control, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(stockFont)), TRUE);
+            SendMessageA(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     }
 
     void loadingWindow() noexcept {
         HWND hwnd = nullptr;
+        HFONT uiFont = nullptr;
         try {
             const HINSTANCE instance = GetModuleHandleA(nullptr);
             const char* cls = "CelerisStartupProgressWindow";
@@ -89,7 +91,7 @@ namespace {
 
             RECT work = {};
             SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
-            const int width = 620, height = 480;
+            const int width = 720, height = 520;
             const int x = work.left + std::max(0, (int(work.right-work.left)-width)/2);
             const int y = work.top + std::max(0, (int(work.bottom-work.top)-height)/2);
             hwnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -102,15 +104,21 @@ namespace {
             const int clientWidth = int(client.right-client.left);
             const int clientHeight = int(client.bottom-client.top);
             HWND current = CreateWindowExA(0, "STATIC", "Initializing simulation...",
-                WS_CHILD | WS_VISIBLE, 16, 12, clientWidth-32, 60,
+                WS_CHILD | WS_VISIBLE, 16, 12, clientWidth-32, 80,
                 hwnd, nullptr, instance, nullptr);
             HWND details = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_LEFT | ES_MULTILINE |
                 ES_READONLY | ES_AUTOVSCROLL,
-                16, 78, clientWidth-32, std::max(60, clientHeight-100),
+                16, 98, clientWidth-32, std::max(60, clientHeight-120),
                 hwnd, nullptr, instance, nullptr);
-            setFont(current, DEFAULT_GUI_FONT);
-            setFont(details, ANSI_FIXED_FONT);
+            // Match the ImGui body font in GuiManager (Segoe UI, 20 pixels).
+            uiFont = CreateFontA(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+            const HFONT font = uiFont ? uiFont
+                : reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+            setFont(current, font);
+            setFont(details, font);
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             UpdateWindow(hwnd);
 
@@ -127,7 +135,8 @@ namespace {
                 headline << std::fixed << std::setprecision(2)
                          << "Total elapsed: " << seconds(start, now) << " s\r\n";
                 bool first = true;
-                for (const auto& entry : entries) {
+                for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+                    const auto& entry = *it;
                     if (!entry.ended) {
                         headline << (first ? "Current: " : " + ") << entry.title;
                         first = false;
@@ -135,16 +144,18 @@ namespace {
                 }
                 if (first) headline << "Preparing next stage...";
                 body << std::fixed << std::setprecision(2);
-                for (const auto& entry : entries) {
+                // New stages are inserted at the top, regardless of completion order.
+                for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+                    const auto& entry = *it;
                     const double elapsed = seconds(entry.start, entry.ended ? entry.end : now);
-                    body << (entry.ended ? "Done    " : "Running ")
-                         << std::setw(8) << elapsed << " s   " << entry.title << "\r\n";
+                    body << (entry.ended ? "Done" : "Running")
+                         << " | " << elapsed << " s | " << entry.title << "\r\n";
                 }
                 body << "\r\nConcurrent stages overlap; times are wall-clock durations.";
                 if (current) SetWindowTextA(current, headline.str().c_str());
                 if (details) {
                     SetWindowTextA(details, body.str().c_str());
-                    SendMessageA(details, EM_SETSEL, static_cast<WPARAM>(-1), static_cast<LPARAM>(-1));
+                    SendMessageA(details, EM_SETSEL, 0, 0);
                     SendMessageA(details, EM_SCROLLCARET, 0, 0);
                 }
 
@@ -161,6 +172,7 @@ namespace {
             // Diagnostics must never abort a simulation if the UI is unavailable.
         }
         if (hwnd) DestroyWindow(hwnd);
+        if (uiFont) DeleteObject(uiFont);
     }
 
     std::string csvField(const std::string& title) {
@@ -263,11 +275,15 @@ void Stage::finish() noexcept {
     generation_ = 0;
 }
 
-void finish(const std::string& casePath, bool completed) noexcept {
+void finish(const std::string& casePath, bool completed, bool saveCsv) noexcept {
     auto& s = state();
     if (!s.running.exchange(false)) return;
     const auto end = Clock::now();
     try {
+        if (!saveCsv) {
+            if (s.windowThread.joinable()) s.windowThread.join();
+            return;
+        }
         std::ostringstream csv;
         csv << "stage,start_s,end_s,duration_s,status\r\n" << std::fixed << std::setprecision(6);
         {

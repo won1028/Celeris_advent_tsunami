@@ -8,7 +8,8 @@ namespace StartupProgress {
     // Only active between input loading and the first presented frame.
     void begin() noexcept;
     bool active() noexcept;
-    void finish(const std::string& casePath, bool completed) noexcept;
+    // The window and timers always run; saveCsv controls writing the report.
+    void finish(const std::string& casePath, bool completed, bool saveCsv) noexcept;
     std::string reportPath();
 
     // Scopes may run concurrently (terrain reconstruction and Okada maps).

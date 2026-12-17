@@ -174,6 +174,7 @@ void boundary(Config& c,const std::string& file,const std::string& side,Boundary
 
 void readTomlCase(const std::string& file, InitSetting& s) {
     Config c(file);
+    s.debugEnabled=c.value("debug.enabled",false);
     s.tomlCase=true;
     c.str("name"); // Accept the key in older case files.
     const auto basename = file.substr(file.find_last_of("/\\") + 1);

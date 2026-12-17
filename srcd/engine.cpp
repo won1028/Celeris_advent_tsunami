@@ -325,9 +325,10 @@ namespace {
     void CompileShader(const char *filename,
                        const char *entry_point,
                        const char *profile,
-                       Coercri::ComPtrWrapper<ID3DBlob> &compiled_code)
+                       Coercri::ComPtrWrapper<ID3DBlob> &compiled_code,
+                       DWORD extra_flags = 0)
     {
-        DWORD compile_flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS;
+        DWORD compile_flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | extra_flags;
 #ifdef _DEBUG
         compile_flags |= D3DCOMPILE_DEBUG;
 #endif
@@ -385,12 +386,13 @@ namespace {
     void CreatePixelShader(ID3D11Device *device,
                            const char *filename,
                            const char *entry_point,
-                           Coercri::ComPtrWrapper<ID3D11PixelShader> &output)
+                           Coercri::ComPtrWrapper<ID3D11PixelShader> &output,
+                           DWORD extra_flags = 0)
     {
         const char * ps_profile = "ps_4_0";
 
         Coercri::ComPtrWrapper<ID3DBlob> bytecode;
-        CompileShader(filename, entry_point, ps_profile, bytecode);
+        CompileShader(filename, entry_point, ps_profile, bytecode, extra_flags);
 
         ID3D11PixelShader *pixel_shader = 0;
         HRESULT hr = device->CreatePixelShader(bytecode->GetBufferPointer(),
@@ -733,6 +735,10 @@ namespace {
     // Signed water-surface displacement; dry terrain is not a wave.
     float outputEta(float w, float bed)
     {
+        // A subsided, formerly dry cell may be below still water but
+        // contain no water yet. Do not report its bed elevation as eta.
+        if (initSetting.okada_enabled && initSetting.okadaBottomDeform)
+            return w > bed ? w - initSetting.stillWaterElevation : 0.0f;
         return (bed < initSetting.stillWaterElevation || w > bed)
             ? w - initSetting.stillWaterElevation : 0.0f;
     }
@@ -1142,20 +1148,32 @@ void ShallowWaterEngine::prepareFaultMaps()
     if (!TerrainGetCellLonLat(2,2,west,south) || !TerrainGetCellLonLat(nx+1,ny+1,east,north))
         throw std::runtime_error("Okada rupture maps require geographic grid coordinates");
     const double dlon=(east-west)/(nx-1), dlat=(north-south)/(ny-1);
+    // The original mode evaluates Okada at cell centres. Moving-bottom
+    // mode instead evaluates at corners so BA, BX and BY can share the
+    // same reconstructed geometry.
+    const bool deformBottom = initSetting.okadaBottomDeform;
+    const int mapNx = nx + (deformBottom ? 1 : 0);
+    const int mapNy = ny + (deformBottom ? 1 : 0);
+    if (deformBottom) {
+        west -= 0.5*dlon;
+        south -= 0.5*dlat;
+    }
     const double rad=std::acos(-1.0)/180, metres=6378137.0*rad;
     const std::string dir=faultDirectory();
     const auto shader=initSetting.exePath+"/shaders/okada.hlsl";
     Coercri::ComPtrWrapper<ID3DBlob> code;
     CreateVertexShader(device,shader.c_str(),"Fullscreen",code,faultVertex);
-    CreatePixelShader(device,shader.c_str(),"ApplyRupture",faultApply);
+    // SM4 uses the IEEE compile flag rather than the SM5 precise qualifier.
+    CreatePixelShader(device,shader.c_str(),deformBottom ? "ApplyBottomRupture" : "ApplyRupture",
+                      faultApply,deformBottom ? D3DCOMPILE_IEEE_STRICTNESS : 0);
     Coercri::ComPtrWrapper<ID3D11PixelShader> compute;
     Coercri::ComPtrWrapper<ID3D11Texture2D> field, staging;
     Coercri::ComPtrWrapper<ID3D11RenderTargetView> target;
     Coercri::ComPtrWrapper<ID3D11Buffer> constants;
     if (initSetting.okadaGpu) {
         CreatePixelShader(device,shader.c_str(),"Displacement",compute);
-        CreateTexture(device,nx,ny,nullptr,DXGI_FORMAT_R32_FLOAT,false,field,nullptr,&target);
-        CreateTexture(device,nx,ny,nullptr,DXGI_FORMAT_R32_FLOAT,true,staging,nullptr,nullptr);
+        CreateTexture(device,mapNx,mapNy,nullptr,DXGI_FORMAT_R32_FLOAT,false,field,nullptr,&target);
+        CreateTexture(device,mapNx,mapNy,nullptr,DXGI_FORMAT_R32_FLOAT,true,staging,nullptr,nullptr);
         D3D11_BUFFER_DESC desc = {};
         desc.ByteWidth=16*sizeof(float);
         desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
@@ -1168,7 +1186,7 @@ void ShallowWaterEngine::prepareFaultMaps()
     }
     for (size_t k=0;k<initSetting.okada_faults.size();++k) {
         const auto& f=initSetting.okada_faults[k];
-        if (!f.enabled || (!initSetting.okadaGpu && f.rupture_time_s==0)) continue;
+        if (!f.enabled || (!deformBottom && !initSetting.okadaGpu && f.rupture_time_s==0)) continue;
         const std::string path=dir+"/fault_"+std::to_string(k+1)+".bin";
         const double eastScale=metres*std::cos(f.lat_deg*rad);
         if (initSetting.okadaGpu) {
@@ -1181,20 +1199,20 @@ void ShallowWaterEngine::prepareFaultMaps()
                 float(f.slip_m*std::cos(rake)),float(f.slip_m*std::sin(rake)),0
             };
             context->UpdateSubresource(constants.get(),0,nullptr,params,0,0);
-            drawFaultPass(context,nx,ny,faultVertex.get(),compute.get(),target.get());
+            drawFaultPass(context,mapNx,mapNy,faultVertex.get(),compute.get(),target.get());
             context->CopyResource(staging.get(),field.get());
             MapTexture mapped(*context,*staging);
-            saveFault(path,nx,ny,static_cast<const float*>(mapped.msr.pData),mapped.msr.RowPitch/sizeof(float));
+            saveFault(path,mapNx,mapNy,static_cast<const float*>(mapped.msr.pData),mapped.msr.RowPitch/sizeof(float));
         } else {
-            std::vector<float> fieldCPU(size_t(nx)*ny);
-            for (int j=0;j<ny;++j) for (int i=0;i<nx;++i) {
+            std::vector<float> fieldCPU(size_t(mapNx)*mapNy);
+            for (int j=0;j<mapNy;++j) for (int i=0;i<mapNx;++i) {
                 double x=west-f.lon_deg+i*dlon;
                 if (x>180) x-=360;
                 if (x< -180) x+=360;
-                fieldCPU[size_t(j)*nx+i]=float(okada::vertical_displacement(x*eastScale,
+                fieldCPU[size_t(j)*mapNx+i]=float(okada::vertical_displacement(x*eastScale,
                                                 (south-f.lat_deg+j*dlat)*metres,f));
             }
-            saveFault(path,nx,ny,fieldCPU.data(),nx);
+            saveFault(path,mapNx,mapNy,fieldCPU.data(),mapNx);
         }
         ruptureMaps.emplace_back(f.rupture_time_s,path);
     }
@@ -1202,11 +1220,28 @@ void ShallowWaterEngine::prepareFaultMaps()
                      [](const auto& a,const auto& b){ return a.first<b.first; });
 }
 
+void ShallowWaterEngine::uploadRuptureTerrain()
+{
+    const UINT pitch = (GetIntSetting("mesh_size_x")+4)*3*sizeof(float);
+    context->UpdateSubresource(m_psBottomTexture.get(),0,nullptr,&g_bottom[0],pitch,0);
+    context->UpdateSubresource(m_psTerrainTexture.get(),0,nullptr,&g_terrain_heightfield[0],pitch,0);
+}
+
 void ShallowWaterEngine::applyDueRuptures(double time,int stateIndex)
 {
     if (nextRupture==ruptureMaps.size() || ruptureMaps[nextRupture].first>time) return;
     const int nx=GetIntSetting("mesh_size_x"), ny=GetIntSetting("mesh_size_y");
-    const auto data=readDueFaults(ruptureMaps,nextRupture,time,nx,ny);
+    const bool deformBottom = initSetting.okadaBottomDeform;
+    const int corner = deformBottom ? 1 : 0;
+    auto data=readDueFaults(ruptureMaps,nextRupture,time,nx+corner,ny+corner);
+    if (deformBottom) {
+        // CPU bathymetry is also used by outputs, the camera and BSNQ
+        // coefficients. The GPU still holds the old bed for the state pass.
+        ApplyTerrainDeformation(data);
+        data.resize(size_t(nx)*ny);
+        for (int j=0;j<ny;++j) for (int i=0;i<nx;++i)
+            data[size_t(j)*nx+i] = g_bottom[size_t(j+2)*(nx+4)+i+2].BA;
+    }
     Coercri::ComPtrWrapper<ID3D11Texture2D> field;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> view;
     D3D11_SUBRESOURCE_DATA src = {data.data(),UINT(nx*sizeof(float)),0};
@@ -1220,6 +1255,10 @@ void ShallowWaterEngine::applyDueRuptures(double time,int stateIndex)
     drawFaultPass(context,nx+4,ny+4,faultVertex.get(),faultApply.get(),m_psSimRenderTargetView[1-stateIndex].get());
     context->ClearState();
     context->CopyResource(m_psSimTexture[stateIndex].get(),m_psSimTexture[1-stateIndex].get());
+    if (deformBottom) {
+        uploadRuptureTerrain();
+        if (initSetting.isBoussinesq) createTridiagonalCoefTextures();
+    }
     bootstrap_needed=true;
     timeScheme=euler;
     ruptureEulerSteps=2;
@@ -3475,7 +3514,9 @@ void ShallowWaterEngine::createShadersAndInputLayout()
     if (initSetting.saveMaxWave) {
         Coercri::ComPtrWrapper<ID3DBlob> peakBytecode;
         CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex);
-        CreatePixelShader(device, compute_hlsl.c_str(), "PeakUpdate", peakPixel);
+        CreatePixelShader(device, compute_hlsl.c_str(),
+            initSetting.okada_enabled && initSetting.okadaBottomDeform ?
+                "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel);
     }
 
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
@@ -4238,7 +4279,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			}
 
 			// Okada initial cond. jewon
-			if (!fileIn && !initSetting.okadaGpu && initSetting.okada_enabled && !initSetting.okada_faults.empty())
+			if (!fileIn && !initSetting.okadaGpu && !initSetting.okadaBottomDeform && initSetting.okada_enabled && !initSetting.okada_faults.empty())
 			{
 				double lon_deg = 0.0;
 				double lat_deg = 0.0;
@@ -4289,11 +4330,30 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     // Apply the sum once before extending the physical cells into ghost layers.
     if (nextRupture < ruptureMaps.size() && ruptureMaps[nextRupture].first == 0) {
         progress.next("Reading and applying initial rupture maps (CPU)...");
-        auto delta = readDueFaults(ruptureMaps,nextRupture,0,nx,ny);
-        for (int j=0; j<ny; ++j) for (int i=0; i<nx; ++i) {
-            const size_t cell = size_t(j+2)*(nx+4)+i+2;
-            if (initSetting.stillWaterElevation > g_bottom[cell].BA)
-                ic[4*cell] += delta[size_t(j)*nx+i];
+        const bool deformBottom = initSetting.okadaBottomDeform;
+        const int corner = deformBottom ? 1 : 0;
+        auto delta = readDueFaults(ruptureMaps,nextRupture,0,nx+corner,ny+corner);
+        if (deformBottom) {
+            std::vector<float> oldBed(size_t(nx)*ny);
+            for (int j=0;j<ny;++j) for (int i=0;i<nx;++i)
+                oldBed[size_t(j)*nx+i] = g_bottom[size_t(j+2)*(nx+4)+i+2].BA;
+            ApplyTerrainDeformation(delta);
+            for (int j=0;j<ny;++j) for (int i=0;i<nx;++i) {
+                const size_t cell = size_t(j+2)*(nx+4)+i+2;
+                const float before = oldBed[size_t(j)*nx+i], after = g_bottom[cell].BA;
+                float& w = ic[4*cell];
+                const float moved = w + (after-before);
+                w = w > before ? std::max(after,moved) :
+                    w < before ? std::min(after,moved) : after;
+            }
+            context->ClearState();
+            uploadRuptureTerrain();
+        } else {
+            for (int j=0; j<ny; ++j) for (int i=0; i<nx; ++i) {
+                const size_t cell = size_t(j+2)*(nx+4)+i+2;
+                if (initSetting.stillWaterElevation > g_bottom[cell].BA)
+                    ic[4*cell] += delta[size_t(j)*nx+i];
+            }
         }
     }
     progress.next("Filling initial ghost cells (CPU)...");
@@ -4753,6 +4813,10 @@ void ShallowWaterEngine::fillTerrainTextureLite()
     const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
 
+    // Reset/remesh starts from the original bathymetry, not the previous
+    // run's accumulated rupture displacement.
+    if (initSetting.okada_enabled && initSetting.okadaBottomDeform)
+        initSetting.rereadBathy = true;
     StartupProgress::Stage progress("Reading Bathymetry...");
     ReadTerrainSource();
     progress.finish();
@@ -4760,7 +4824,7 @@ void ShallowWaterEngine::fillTerrainTextureLite()
     nextRupture = 0;
     ruptureEulerSteps = 0;
     if (initSetting.okada_enabled && !std::ifstream(initSetting.initWFileName) &&
-        (initSetting.okadaGpu || std::any_of(initSetting.okada_faults.begin(), initSetting.okada_faults.end(),
+        (initSetting.okadaGpu || initSetting.okadaBottomDeform || std::any_of(initSetting.okada_faults.begin(), initSetting.okada_faults.end(),
             [](const OkadaSetting& fault){ return fault.rupture_time_s > 0; }))) {
         // Only this thread touches the single-threaded D3D device/context.
         auto terrain = std::async(std::launch::async, []{ UpdateTerrainHeightfield(true); });

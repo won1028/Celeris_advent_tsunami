@@ -95,9 +95,23 @@ conditions (e.g. periodic exchange or sponge damping).
   little-endian float metres (x fastest, southwest first, no ghost cells).
   The t=0 source uses the initial wet mask. Later ruptures are added once on
   the first completed step ending at or after the specified time, only where
-  the current water column is wet. The bed and momenta are preserved. Maps
-  due at the same step are summed before application. A hot start supplies
-  its own water state and skips the fault schedule.
+  the current water column is wet. The bed and momenta are preserved.
+  Set deform.bottom_deform = true (default false) to move the bed as well
+  as the water surface. This mode evaluates vertical Okada displacement at
+  (nx+1) by (ny+1) physical cell corners, starting half a grid interval
+  southwest of the first cell centre. The OKD1 map header records these
+  dimensions. Both CPU and GPU backends support it, including t=0 and
+  subsequent timed ruptures. Corner elevations are changed over land and sea,
+  without repeating static bathymetry preprocessing, and BA/BX/BY and
+  terrain gradients are rebuilt. The surface state moves by the actual
+  cell-average bed increment, preserving instantaneous water depth and
+  momentum (up to floating-point rounding). Initially dry cells remain
+  dry at the instant of deformation; flooding can follow through the solver.
+  Dry cell elevations are not treated as a water-surface signal in this mode.
+  Reset starts from the original input bathymetry. Maps due at the same step
+  are summed before application. A hot start supplies its own water state and
+  skips the fault schedule; use the corresponding bathymetry when restarting
+  a deformed-bed run.
   To compare ports, run the same cold case twice with backend = "cpu" and
   "gpu". Use [output.eta_init] enabled = true and [output.full] enabled = true,
   log_step = 1, and separate output directories or run suffixes. Step 0 is

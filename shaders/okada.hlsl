@@ -70,3 +70,22 @@ float4 ApplyRupture(float4 pos : SV_Position) : SV_Target
         state.x = max(bed,state.x + deltaTexture.Load(int3(p,0)));
     return state;
 }
+
+// For bottom deformation, t2 contains the new physical cell-average bed,
+// while t1 still contains the old bed. Translate the state by the same
+// represented bed increment, preserving depth (including dry cells).
+float4 ApplyBottomRupture(float4 pos : SV_Position) : SV_Target
+{
+    int2 ij = int2(pos.xy);
+    uint nx, ny;
+    deltaTexture.GetDimensions(nx,ny);
+    int2 p = clamp(ij-2,int2(0,0),int2(nx,ny)-1);
+    float4 state = stateTexture.Load(int3(ij,0));
+    float oldBed = bottomTexture.Load(int3(ij,0)).z;
+    float newBed = deltaTexture.Load(int3(p,0));
+    float shift = newBed - oldBed;
+    float moved = state.x + shift;
+    state.x = state.x > oldBed ? max(newBed,moved) :
+              state.x < oldBed ? min(newBed,moved) : newBed;
+    return state;
+}

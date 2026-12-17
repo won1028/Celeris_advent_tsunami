@@ -270,6 +270,7 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const auto backend = c.str("deform.backend","gpu");
     require(backend=="gpu" || backend=="cpu", "deform.backend must be gpu or cpu");
     s.okadaGpu = backend=="gpu";
+    s.okadaBottomDeform = c.value("deform.bottom_deform",false);
     auto faults=c.str("deform.fault_file");
     if(s.okada_enabled && !faults.empty()) {
         readCsv(resolve(file,faults),{"lon_deg","lat_deg","strike_deg","dip_deg","rake_deg","length_m","width_m","depth_m","slip_m"},[&](const Record& r){

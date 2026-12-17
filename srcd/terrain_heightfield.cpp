@@ -744,6 +744,80 @@ static void preprocessCornerBathymetry(int nx, int ny)
     buildRawBottomFromCorner(nx, ny);
 }
 
+static void extendGhostBottomAverages(int nx, int ny)
+{
+    const int pitch = nx + 4;
+    for (int j = 0; j < ny + 4; ++j) {
+        for (int i = 0; i < nx + 4; ++i) {
+            if (i >= 2 && i <= nx+1 && j >= 2 && j <= ny+1) continue;
+            const int x = std::max(2, std::min(nx+1, i));
+            const int y = std::max(2, std::min(ny+1, j));
+            g_bottom[j*pitch+i].BA = g_bottom[y*pitch+x].BA;
+        }
+    }
+}
+
+static void buildTerrainFromBottom(int nx, int ny, float dx, float dy)
+{
+    const int pitch = nx + 4;
+    // 7) terrain heightfield from BA
+    for (int j = 0; j < ny + 4; ++j) {
+        for (int i = 0; i < nx + 4; ++i) {
+            const int iL = (i > 0) ? (i - 1) : i;
+            const int iR = (i < nx + 3) ? (i + 1) : i;
+            const int jD = (j > 0) ? (j - 1) : j;
+            const int jU = (j < ny + 3) ? (j + 1) : j;
+
+            g_terrain_heightfield[j * pitch + i].B = g_bottom[j * pitch + i].BA;
+
+            const float BA_L = g_bottom[j * pitch + iL].BA;
+            const float BA_R = g_bottom[j * pitch + iR].BA;
+            const float BA_D = g_bottom[jD * pitch + i].BA;
+            const float BA_U = g_bottom[jU * pitch + i].BA;
+
+            g_terrain_heightfield[j * pitch + i].dBdx = (BA_R - BA_L) / (2.0f * dx);
+            g_terrain_heightfield[j * pitch + i].dBdy = (BA_U - BA_D) / (2.0f * dy);
+        }
+    }
+}
+
+void ApplyTerrainDeformation(const std::vector<float>& cornerDisplacement)
+{
+    const int nx = GetIntSetting("mesh_size_x"), ny = GetIntSetting("mesh_size_y");
+    const int pitch = nx + 5;
+    if (!g_bathy_cell_valid || cornerDisplacement.size() != size_t(nx+1)*(ny+1))
+        throw std::runtime_error("Invalid Okada corner displacement grid");
+
+    // The bottom reconstruction uses a common elevation at each corner.
+    // Do not rerun the static wet/dry bathymetry preprocessing: it would
+    // change the prescribed tectonic displacement and water volume.
+    for (int j=0; j<=ny; ++j) for (int i=0; i<=nx; ++i) {
+        float& bed = g_bathy_cell[size_t(j+2)*pitch+i+2];
+        bed += cornerDisplacement[size_t(j)*(nx+1)+i];
+        if (!std::isfinite(bed))
+            throw std::runtime_error("Nonfinite deformed bathymetry");
+    }
+    refillGhostBathyCell(nx, ny);
+    buildRawBottomFromCorner(nx, ny);
+    extendGhostBottomAverages(nx, ny);
+    buildTerrainFromBottom(nx, ny, GetSetting("valley_width")/(nx-1),
+                           GetSetting("valley_length")/(ny-1));
+
+    // Keep the camera bounds and depth-dependent timestep estimate current.
+    initSetting.max_positive_bathy = 0.0f;
+    initSetting.min_negative_bathy = 0.0f;
+    initSetting.min_bathy = g_bottom[2*(nx+4)+2].BA;
+    for (int j=2; j<=ny+1; ++j) for (int i=2; i<=nx+1; ++i) {
+        const float bed = g_bottom[size_t(j)*(nx+4)+i].BA;
+        initSetting.max_positive_bathy = std::max(initSetting.max_positive_bathy, bed);
+        initSetting.min_negative_bathy = std::min(initSetting.min_negative_bathy, bed);
+        initSetting.min_bathy = std::min(initSetting.min_bathy, bed);
+    }
+    // The deepest face/corner may be deeper than the cell-average bed.
+    for (int j=0;j<=ny;++j) for (int i=0;i<=nx;++i)
+        initSetting.min_bathy = std::min(initSetting.min_bathy,g_bathy_cell[size_t(j+2)*pitch+i+2]);
+}
+
 void ReadTerrainSource()
 {
     if (initSetting.rereadBathy) readBathymetry();
@@ -784,14 +858,7 @@ void UpdateTerrainHeightfield(bool sourceReady){
     progress.next("Reconstructing bathymetry (wet/dry preprocessing)...");
     preprocessCornerBathymetry(nx, ny);
 
-    for (int j = 0; j < ny + 4; ++j) {
-        for (int i = 0; i < nx + 4; ++i) {
-            if (i >= 2 && i <= nx+1 && j >= 2 && j <= ny+1) continue;
-            const int x = std::max(2, std::min(nx+1, i));
-            const int y = std::max(2, std::min(ny+1, j));
-            g_bottom[j*pitch+i].BA = g_bottom[y*pitch+x].BA;
-        }
-    }
+    extendGhostBottomAverages(nx, ny);
 
     progress.next("Building spherical metric and Coriolis fields...");
     // 6) fill metric entries
@@ -848,25 +915,7 @@ void UpdateTerrainHeightfield(bool sourceReady){
     }
 
     progress.next("Building terrain heightfield and bed gradients...");
-    // 7) terrain heightfield from BA
-    for (int j = 0; j < ny + 4; ++j) {
-        for (int i = 0; i < nx + 4; ++i) {
-            const int iL = (i > 0) ? (i - 1) : i;
-            const int iR = (i < nx + 3) ? (i + 1) : i;
-            const int jD = (j > 0) ? (j - 1) : j;
-            const int jU = (j < ny + 3) ? (j + 1) : j;
-
-            g_terrain_heightfield[j * pitch + i].B = g_bottom[j * pitch + i].BA;
-
-            const float BA_L = g_bottom[j * pitch + iL].BA;
-            const float BA_R = g_bottom[j * pitch + iR].BA;
-            const float BA_D = g_bottom[jD * pitch + i].BA;
-            const float BA_U = g_bottom[jU * pitch + i].BA;
-
-            g_terrain_heightfield[j * pitch + i].dBdx = (BA_R - BA_L) / (2.0f * dx);
-            g_terrain_heightfield[j * pitch + i].dBdy = (BA_U - BA_D) / (2.0f * dy);
-        }
-    }
+    buildTerrainFromBottom(nx, ny, dx, dy);
 
     initSetting.rereadBathy = false;
 }

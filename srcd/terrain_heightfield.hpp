@@ -39,9 +39,12 @@
 #define TERRAIN_HEIGHTFIELD_HPP
 
 #include "boost/scoped_array.hpp"
+#include <vector>
 
 void ReadTerrainSource();
 void UpdateTerrainHeightfield(bool sourceReady = false);
+// Add a physical (nx+1) by (ny+1) corner displacement in metres and rebuild bed fields.
+void ApplyTerrainDeformation(const std::vector<float>& cornerDisplacement);
 float GetTerrainHeight(float x, float y);  // does interpolation / clamping
 
 struct TerrainEntry {

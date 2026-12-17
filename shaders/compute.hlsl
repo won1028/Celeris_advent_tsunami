@@ -1578,6 +1578,18 @@ float4 PeakUpdate(float4 pos : SV_Position) : SV_Target
     return eta > previous.r ? float4(eta, h, 0, 0) : previous;
 }
 
+// Moving-bottom runs must not treat newly subsided, dry terrain as eta.
+float4 PeakUpdateMovingBottom(float4 pos : SV_Position) : SV_Target
+{
+    const int3 idx = int3(int2(pos.xy), 0);
+    const float w = txState.Load(idx).r;
+    const float bed = txBottom.Load(idx).b;
+    const float h = max(0.0f, w - bed);
+    const float4 previous = txTempt.Load(idx);
+    const float eta = w - seaLevel;
+    return h > 0.0f && eta > previous.r ? float4(eta, h, 0, 0) : previous;
+}
+
 float4 CopyFromXxAndXy( VS_OUTPUT input ) : SV_Target
 {
     const int3 idx = GetTexIdx(input);

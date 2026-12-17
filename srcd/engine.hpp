@@ -133,6 +133,7 @@ private:
     void fillTerrainTextureLite();
     void prepareFaultMaps();
     void applyDueRuptures(double time, int stateIndex);
+    void uploadRuptureTerrain();
     void accumulateMaxEta(int stateIndex);
     Coercri::ComPtrWrapper<ID3D11VertexShader> peakVertex;
     Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel;

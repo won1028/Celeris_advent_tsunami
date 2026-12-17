@@ -421,6 +421,7 @@ struct InitSetting {
 	GaussianHumpSetting gaussianHump;
 	bool okada_enabled;
     bool okadaGpu = false;
+    bool okadaBottomDeform = false;
 	std::vector<OkadaSetting> okada_faults;
 
 	//WaveMaker

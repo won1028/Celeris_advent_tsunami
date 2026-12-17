@@ -104,15 +104,15 @@ namespace {
             const int clientWidth = int(client.right-client.left);
             const int clientHeight = int(client.bottom-client.top);
             HWND current = CreateWindowExA(0, "STATIC", "Initializing simulation...",
-                WS_CHILD | WS_VISIBLE, 16, 12, clientWidth-32, 80,
+                WS_CHILD | WS_VISIBLE, 16, 12, clientWidth-32, 44,
                 hwnd, nullptr, instance, nullptr);
             HWND details = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_LEFT | ES_MULTILINE |
                 ES_READONLY | ES_AUTOVSCROLL,
-                16, 98, clientWidth-32, std::max(60, clientHeight-120),
+                16, 62, clientWidth-32, std::max(60, clientHeight-84),
                 hwnd, nullptr, instance, nullptr);
-            // Match the ImGui body font in GuiManager (Segoe UI, 20 pixels).
-            uiFont = CreateFontA(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            // Use the ImGui font family at a compact 12-pixel loading-window size.
+            uiFont = CreateFontA(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
             const HFONT font = uiFont ? uiFont

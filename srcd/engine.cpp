@@ -3930,11 +3930,14 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 	*/
 
-    StartupProgress::Stage progress("Building initial water state (CPU / hot start)...");
+    std::ifstream fileIn((initSetting.initWFileName).c_str());
+    StartupProgress::Stage progress(fileIn ?
+        "Reading hotstart and building initial state (CPU)..." :
+        (!initSetting.okadaGpu && initSetting.okada_enabled && !initSetting.okada_faults.empty() ?
+         "Building initial water state and Okada (CPU)..." :
+         "Building initial water state (CPU)..."));
     boost::scoped_array<float> ic(new float[(nx+4) * (ny+4) * 4]);
     float *p = &ic[0];
-
-	std::ifstream fileIn ((initSetting.initWFileName).c_str());
 
 	for (int j = 0; j < ny + 4; ++j) {
 
@@ -4108,9 +4111,9 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
             *p++ = 0.0f; // won
 		}
 	}
-    progress.next("Applying initial rupture and filling ghost cells...");
     // Apply the sum once before extending the physical cells into ghost layers.
     if (nextRupture < ruptureMaps.size() && ruptureMaps[nextRupture].first == 0) {
+        progress.next("Reading and applying initial rupture maps (CPU)...");
         auto delta = readDueFaults(ruptureMaps,nextRupture,0,nx,ny);
         for (int j=0; j<ny; ++j) for (int i=0; i<nx; ++i) {
             const size_t cell = size_t(j+2)*(nx+4)+i+2;
@@ -4118,6 +4121,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                 ic[4*cell] += delta[size_t(j)*nx+i];
         }
     }
+    progress.next("Filling initial ghost cells (CPU)...");
     // Extend the finished physical state, including hot starts, to the two outer layers.
     for (int j = 0; j < ny+4; ++j) {
         for (int i = 0; i < nx+4; ++i) {

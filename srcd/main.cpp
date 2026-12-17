@@ -261,7 +261,7 @@ public:
         // Ground clearance depends on the grid, not the adaptive near plane.
         // Do not cap altitude: a fitted top-down camera may already be higher
         // than one domain width, and users must be able to zoom out from it.
-        const float t_height = GetTerrainHeight(cam_x, cam_y) * GetSetting("Vertical_Scale")
+        const float t_height = GetTerrainHeight(cam_x, cam_y) * GetSetting("Vertical Scale")
             + engine.cameraGroundClearance();
         cam_z = std::max(t_height, cam_z);
         
@@ -1247,9 +1247,9 @@ void readGraphicsInput_helper(TiXmlElement* root){
 			for(TiXmlElement* elem2 = elem->FirstChildElement(); elem2 != NULL; elem2 = elem2->NextSiblingElement()){
 				std::string elem2Name = elem2->Value() ;
 				if(elem2Name == "colormap"){
-					float colormapMin = -1.0f;
-					float colormapMax = +1.0f;
-					bool autoColormap = true;
+					float colormapMin = initSetting.graphics.surfaceShading.colormapMin;
+					float colormapMax = initSetting.graphics.surfaceShading.colormapMax;
+					bool autoColormap = initSetting.graphics.surfaceShading.autoColormap;
 
 					elem2->QueryBoolAttribute("auto", &autoColormap);
 					initSetting.graphics.surfaceShading.autoColormap = autoColormap;
@@ -1388,8 +1388,7 @@ bool readGraphicsInput()
 		}
 		readGraphicsInput_helper(root);
 
-		// Set autocolormap to true, so colormap values can't be set from graphics.init.
-		initSetting.graphics.surfaceShading.autoColormap = true;
+		// Preserve automatic terrain limits; surface limits use the configured values.
 		initSetting.graphics.terrainTexture.autoColormap = true;
 		return 0;
 	}else{

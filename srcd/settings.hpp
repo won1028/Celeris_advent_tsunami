@@ -244,7 +244,7 @@ struct SurfaceShadingSetting{
 	ShadingOptions type;
 	int shadingVariable;
     float transparency; // 0 = opaque, 1 = completely transparent
-	bool autoColormap;
+	bool autoColormap; // Legacy input option; surface limits use explicit values.
 	bool autoInundationDepth;
 	bool showInundatedArea;
 	float drylandDepthOfInundation;
@@ -259,12 +259,12 @@ struct SurfaceShadingSetting{
 		type = BLUE_WHITE_RED_COLORMAP;
 		shadingVariable = 0; // 0 is eta
         transparency = 0.35f;
-		autoColormap = true;
+		autoColormap = false;
 		autoInundationDepth = true;
 		showInundatedArea = false;
 		drylandDepthOfInundation = 0.1; // 10 cm.
-		colormapMin = -1.0f;
-		colormapMax = 1.0f;
+		colormapMin = -0.3f;
+		colormapMax = 0.3f;
 		minInundation = 0.001; // 1 mm
 		maxInundation = 1; // 1 m
 	}

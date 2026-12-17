@@ -85,7 +85,7 @@ LRESULT CALLBACK GuiWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 		SetSettingD("sun_alt", initSetting.graphics.lighting.sun_altitude);
 		SetSettingD("sun_az", initSetting.graphics.lighting.sun_azimuth);
 		SetSettingD("ambient", initSetting.graphics.lighting.ambientLight); //Default was 0.75
-		SetSettingD("Vertical_Scale", initSetting.graphics.verticalScale);
+		SetSettingD("Vertical Scale", initSetting.graphics.verticalScale);
 		SetSettingD("fresnel_coeff", initSetting.graphics.fresnelCoef); // Default was 0.983
         //SetSettingD("fresnel_exponent", 5);
         //SetSettingD("specular_intensity", 1);

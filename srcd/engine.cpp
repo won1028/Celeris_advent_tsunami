@@ -1550,7 +1550,7 @@ void ShallowWaterEngine::getFixedViewCamera(float& x, float& y, float& z,
     cameraPerspective(vw, vh, xp, yp);
     const float width = GetSetting("valley_width");
     const float length = GetSetting("valley_length");
-    const float scale = GetSetting("Vertical_Scale");
+    const float scale = GetSetting("Vertical Scale");
     const float top = std::max(initSetting.max_positive_bathy, initSetting.stillWaterElevation) * scale;
     // Fit both projected spans, with the same margin for fixed and initial free view.
     const float distance = 0.51f * std::max(width * xp, length * yp);
@@ -1582,7 +1582,7 @@ void ShallowWaterEngine::moveCamera(float x, float y, float z, float yaw_, float
     const double width = GetSetting("valley_width");
     const double length = GetSetting("valley_length");
     const double span = std::max(width, length);
-    const double scale = GetSetting("Vertical_Scale");
+    const double scale = GetSetting("Vertical Scale");
     const double clearance = cameraGroundClearance();
     const double margin = std::max(0.02 * span, std::max(100.0 * std::abs(scale), 4.0 * clearance));
     const double sea_z = double(initSetting.stillWaterElevation) * scale;
@@ -2631,13 +2631,14 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 
 // Sets min and max values for some of sliders in the GUI.
 void ShallowWaterEngine::setMinMaxSetting() {
-	float surfaceColormapMin = initSetting.graphics.surfaceShading.autoColormap ? +.25f * initSetting.min_negative_bathy : initSetting.graphics.surfaceShading.colormapMin;
-	float surfaceColormapMax = initSetting.graphics.surfaceShading.autoColormap ? -.25f * initSetting.min_negative_bathy : initSetting.graphics.surfaceShading.colormapMax;
+	// Surface display values and slider travel are independent.
+	const float surfaceColormapMin = initSetting.graphics.surfaceShading.colormapMin;
+	const float surfaceColormapMax = initSetting.graphics.surfaceShading.colormapMax;
 
-	SetSettingMax("Colormap Max", surfaceColormapMax);
-	SetSettingMax("Colormap Min", surfaceColormapMax);
-	SetSettingMin("Colormap Max", surfaceColormapMin);
-	SetSettingMin("Colormap Min", surfaceColormapMin);
+	SetSettingMax("Colormap Max", 2.0f);
+	SetSettingMax("Colormap Min", 2.0f);
+	SetSettingMin("Colormap Max", -2.0f);
+	SetSettingMin("Colormap Min", -2.0f);
 
 	SetSettingMax("uniform time step", initSetting.time_scheme != predictor_adaptive ? initSetting.timestep * 10 : 0);
 	SetSettingMin("uniform time step", initSetting.time_scheme != predictor_adaptive ? initSetting.timestep * .1f : 0);
@@ -5159,7 +5160,7 @@ void ShallowWaterEngine::fillConstantBuffers()
 	cb.dx =  W / (nx - 1);
     cb.dy =  L / (ny - 1);
 */
-	cb.zScale = GetSetting("Vertical_Scale");
+	cb.zScale = GetSetting("Vertical Scale");
 	cb.seaLevel = initSetting.stillWaterElevation;
 
 	static bool firstCall = true;

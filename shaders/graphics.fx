@@ -353,7 +353,10 @@ float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
     float3 surface = deep_col;
     if (water_shading != 0) {
 		float colormap_u = 0; //  this u is the u from texture coordinate not velocity (u,v).
-		if (water_shading == 1){ // eta
+        // Independent GUI sliders can momentarily coincide; avoid 0/0.
+        if (water_colormap_max == water_colormap_min) {
+            colormap_u = 0.5f;
+        } else if (water_shading == 1){ // eta
 			colormap_u = (input.eta - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		} else if (water_shading == 2){ // u
 			colormap_u = (input.u - water_colormap_min) / (water_colormap_max - water_colormap_min);

@@ -1345,40 +1345,17 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 	// const float tempt = txTempt.Load(idx).r;
 
-	float key = 1.0f;
-	if (time_now == dt) {
-		key = 0.0f;
-	}
-
-	float temptX = (xfluxG_west.g - xfluxG_here.g) - key * g * hx * (B_here.g - BX_west);
-    float temptY = (yfluxG_south.b - yfluxG_here.b) - key * g * hy * (B_here.r - BY_south);
-
-	/*
-	float temptX = (xfluxG_west.g - xfluxG_here.g) - key * 9.81f * hx * (B_here.g - BX_west);
-    float temptY = (yfluxG_south.b - yfluxG_here.b) - key * 9.81f * hy * (B_here.r - BY_south);
-	*/
-	float killerX = 1.0f;
-	float killerY = 1.0f;
-    float hmm = pow(10, -5);
-	if (abs(temptX) <= hmm)
-    {
-        killerX = 1.0f;
-    }
-    if (abs(temptY) <= hmm)
-    {
-        killerY = 1.0f;
-    }
 
 	// jewon spherical coordinates
 	float4 source_term = float4(
 			continuity_metric,
 			metric_x // metric source
-				- killerX * key * g * one_over_dx_sph * hx * (B_here.g - BX_west) // bottom grad
+				- g * one_over_dx_sph * hx * (B_here.g - BX_west) // bottom grad
 				- in_state_here.g * friction_ // friction
 				//+ coriolis * in_state_here.b // coriolis
 				,
 			metric_y // metric source
-				- killerY * key * g_over_dy * hy * (B_here.r - BY_south) // bottom grad
+				- g_over_dy * hy * (B_here.r - BY_south) // bottom grad
 				- in_state_here.b * friction_ // friction
 				//- coriolis * in_state_here.g // coriolis
 				,
@@ -1392,9 +1369,9 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	// jewon spherical coordinates
 	const float4 d_by_dt =
 		  (xflux_west * dtx_west - xflux_here * dtx_here) * one_over_dx_sph / dt
-		+ (xfluxG_west - xfluxG_here) * one_over_dx_sph * killerX
+		+ (xfluxG_west - xfluxG_here) * one_over_dx_sph
 		+ (yflux_south * dty_south - yflux_here * dty_here) * one_over_dy / dt
-		+ (yfluxG_south - yfluxG_here) * one_over_dy * killerY
+		+ (yfluxG_south - yfluxG_here) * one_over_dy
 		+ source_term; // local time weight in advection
 
 	// const float4 d_by_dt =

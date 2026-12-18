@@ -136,9 +136,9 @@ private:
     void prepareFaultMaps();
     void applyDueRuptures(double time, int stateIndex);
     void uploadRuptureTerrain();
-    void accumulateMaxEta(int stateIndex);
+    void updatePeak(int stateIndex, bool resetDepth = false);
     Coercri::ComPtrWrapper<ID3D11VertexShader> peakVertex;
-    Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel;
+    Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel, peakResetDepthPixel;
     std::vector<std::pair<double,std::string>> ruptureMaps;
     size_t nextRupture = 0;
     int ruptureEulerSteps = 0;
@@ -225,9 +225,6 @@ private:
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psBottomTextureView;
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psMetricTexture; // jewon
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psMetricTextureView; // jewon
-	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psMaxFlowDepthTexture;
-    Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psMaxFlowDepthTextureView;
-    Coercri::ComPtrWrapper<ID3D11RenderTargetView> m_psMaxFlowDepthRenderTargetView;
     Coercri::ComPtrWrapper<ID3D11Texture2D>        m_psApmTexture; // jewon txt
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psApmTextureView; // jewon txt
     Coercri::ComPtrWrapper<ID3D11RenderTargetView>   m_psApmRenderTargetView; // jewon txt
@@ -240,7 +237,7 @@ private:
     // [3] = V
     // [4] = XFLUX_advective
     // [5] = YFLUX_advective
-	// [6] = normals (RGB), staged maximum flow depth (A)
+	// [6] = reserved (not allocated)
 	// [7] = old_gradients
 	// [8] = old_old_gradients
 	// [9] = scratch_gradients
@@ -253,14 +250,17 @@ private:
     // [16] = XFLUX_gravitational // SOON
     // [17] = YFLUX_gravitational // SOON
     // [18] = DT_LOCAL // SOON
-    // [19] = tempt (used as debugging)
+    // [19] = peak A (eta_max, h_at_eta_max, h_max, unused)
     // [20] = current state (used as old state for prediction and correction)
-    // [21] = tempt prev copy
-#define NUM_OF_TEXTURES 22 // SOON
+    // [21] = peak B (same layout, ping-pong)
+#define NUM_OF_TEXTURES 22 // slot count; 21 allocated (slot 6 reserved)
 #define MAX_NUM_OF_IRREGULAR_WAVES 1000
 #define CURRENT_STATE 20 // SOON
-#define TEMPT_STATE 19 // jewon
-#define TEMPT_PREV 21 // jewon
+#define PEAK_SLOT_A 19
+#define PEAK_SLOT_B 21
+
+    int peak_index = PEAK_SLOT_A;
+    int peak_scratch_index = PEAK_SLOT_B;
 
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psSimTexture[NUM_OF_TEXTURES], m_psGetStatsTexture;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psSimTextureView[NUM_OF_TEXTURES];

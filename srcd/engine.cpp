@@ -52,6 +52,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <vector>
+#include <utility>
 
 #include "coercri/dx11/core/dx_error.hpp"
 #include "coercri/gfx/load_bmp.hpp"
@@ -1535,13 +1536,9 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
  	const int nx = GetIntSetting("mesh_size_x");
 	const int ny = GetIntSetting("mesh_size_y");
 
-    // Maximum inundation is now a single-channel texture; allocate a matching
-    // readback texture only on demand, rather than using the RGBA state staging.
-    Coercri::ComPtrWrapper<ID3D11Texture2D> staging;
-    CreateTexture(device, nx + 4, ny + 4, nullptr, DXGI_FORMAT_R32_FLOAT,
-                  true, staging, nullptr, nullptr);
-    context->CopyResource(staging.get(), tex);
-    MapTexture m(*context, *staging.get());
+    // Read the B channel (h_max) of the active RGBA peak texture.
+    context->CopyResource(m_psFullSizeStagingTexture.get(), tex);
+    MapTexture m(*context, *m_psFullSizeStagingTexture.get());
 
 
     const std::string stem = resultDirectory() + "/inundation_t_" + snapshotTimeTag(matrixOutputTime);
@@ -1561,8 +1558,8 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 	for (int j = 2; j < ny + 2; ++j) {
 		for (int i = 2; i < nx + 2; ++i) {
 			const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
-			const float *p = reinterpret_cast<const float*>(q) + i;
-			myfile << p[0] << "\t" ;
+			const float *p = reinterpret_cast<const float*>(q) + 4*i;
+			myfile << p[2] << "\t" ;
 		}
 		myfile << "\n";
 	}
@@ -1598,26 +1595,28 @@ void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
     writeFullBin(path,0,0,0,grid,nx,ny,false);
 }
 
-void ShallowWaterEngine::accumulateMaxEta(int stateIndex)
+void ShallowWaterEngine::updatePeak(int stateIndex, bool resetDepth)
 {
     const int nx=GetIntSetting("mesh_size_x"),ny=GetIntSetting("mesh_size_y");
     context->ClearState();
     ID3D11ShaderResourceView* inputs[]={m_psSimTextureView[stateIndex].get(),m_psBottomTextureView.get()};
     context->PSSetShaderResources(0,2,inputs);
-    ID3D11ShaderResourceView* previous=m_psSimTextureView[TEMPT_STATE].get();
+    ID3D11ShaderResourceView* previous=m_psSimTextureView[peak_index].get();
     context->PSSetShaderResources(17,1,&previous);
     ID3D11Buffer* cst=m_psSimConstantBuffer.get();
     context->PSSetConstantBuffers(0,1,&cst);
-    drawFaultPass(context,nx+4,ny+4,peakVertex.get(),peakPixel.get(),
-                  m_psSimRenderTargetView[TEMPT_PREV].get());
+    drawFaultPass(context,nx+4,ny+4,peakVertex.get(),
+                  resetDepth ? peakResetDepthPixel.get() : peakPixel.get(),
+                  m_psSimRenderTargetView[peak_scratch_index].get());
     context->ClearState();
-    context->CopyResource(m_psSimTexture[TEMPT_STATE].get(),m_psSimTexture[TEMPT_PREV].get());
-    maxWaveDirty=true;
+    // No full-grid copy: the written texture becomes the next read texture.
+    std::swap(peak_index, peak_scratch_index);
+    if (!resetDepth && initSetting.saveMaxWave) maxWaveDirty=true;
 }
 
 void ShallowWaterEngine::writeMaxWaveCheckpoint()
 {
-    ID3D11Texture2D* peaks = m_psSimTexture[TEMPT_STATE].get();
+    ID3D11Texture2D* peaks = m_psSimTexture[peak_index].get();
     D3D11_TEXTURE2D_DESC desc;
     peaks->GetDesc(&desc);
     const GridOutputExtent extent(int(desc.Width) - 4, int(desc.Height) - 4);
@@ -1852,8 +1851,6 @@ void ShallowWaterEngine::timestep()
     ID3D11ShaderResourceView * v_tex = m_psSimTextureView[3].get();
     ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[4].get();
     ID3D11ShaderResourceView * yflux_tex = m_psSimTextureView[5].get();
-	ID3D11ShaderResourceView * normal_tex = m_psSimTextureView[6].get();     // {nX, nY, nZ, staged max flow depth}
-	ID3D11ShaderResourceView * max_flow_depth_tex = m_psMaxFlowDepthTextureView.get();
 	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[15].get();
 	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[16].get();
 	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[17].get();
@@ -1874,8 +1871,6 @@ void ShallowWaterEngine::timestep()
     ID3D11RenderTargetView * v_target = m_psSimRenderTargetView[3].get();
     ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
     ID3D11RenderTargetView * yflux_target = m_psSimRenderTargetView[5].get();
-    ID3D11RenderTargetView * normal_target = m_psSimRenderTargetView[6].get();
-	ID3D11RenderTargetView * max_flow_depth_target = m_psMaxFlowDepthRenderTargetView.get();
 	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[15].get();
 	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[16].get();
 	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[17].get();
@@ -1919,7 +1914,7 @@ void ShallowWaterEngine::timestep()
         StartupProgress::Stage reconstruction("Initial cell-face reconstruction (Pass 1, GPU submission)...");
         // Pass 1
         // read: old_state; bottom
-        // write: h, u, v, normal (with staged maximum depth), dxdynew
+        // write: h, u, v, dxdynew
 		// context->CopyResource(m_psSimTexture[16].get(),
 		// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
 		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
@@ -1928,13 +1923,12 @@ void ShallowWaterEngine::timestep()
         vert_buf = m_psSimVertexBuffer11.get();
         context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 
-		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, normal_target, dxdynew_target};
-		context->OMSetRenderTargets(5, &p1_tgt[0], 0);
+		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, dxdynew_target};
+		context->OMSetRenderTargets(4, &p1_tgt[0], 0);
 
         context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
         context->PSSetShaderResources(0, 1, &old_state_tex);
         context->PSSetShaderResources(1, 1, &bottom_tex);
-		context->PSSetShaderResources(3, 1, &max_flow_depth_tex);
 		context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 
         context->Draw(6, 0);
@@ -1943,8 +1937,8 @@ void ShallowWaterEngine::timestep()
     }
 
     // Pass 2
-    // read: h, u, v, normal.a (staged maximum depth)
-    // write: xflux, yflux, gravitational fluxes, maximum flow depth
+    // read: h, u, v
+    // write: xflux, yflux, gravitational fluxes
 
 	// xflux and yflux are used as scratch texture elsewhere. Here we reset them to (0,0,0,0). Note that D1x[0] and D1y[0] are never used in this code, so they are all (0,0,0,0).
 	// context->CopyResource(m_psSimTexture[4].get(),
@@ -1964,17 +1958,13 @@ void ShallowWaterEngine::timestep()
     vert_buf = m_psSimVertexBuffer10.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 
-    // Pass 1 reads the persistent maximum and stages its update in normal.a.
-    // Unbind that SRV before writing it, and release Pass 1 render targets
-    // before binding H/U/V/normal as SRVs (including on bootstrap).
-    context->PSSetShaderResources(3, 1, &pNULL);
-    ID3D11RenderTargetView * p2_tgt[] = {xflux_target, yflux_target, xfluxG_target, yfluxG_target, max_flow_depth_target};
-    context->OMSetRenderTargets(5, &p2_tgt[0], 0);
+    // Release Pass 1 render targets before binding H/U/V as SRVs.
+    ID3D11RenderTargetView * p2_tgt[] = {xflux_target, yflux_target, xfluxG_target, yfluxG_target};
+    context->OMSetRenderTargets(4, &p2_tgt[0], 0);
 
     context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
     context->PSSetShaderResources(1, 1, &u_tex);
     context->PSSetShaderResources(2, 1, &v_tex);
-    context->PSSetShaderResources(3, 1, &normal_tex);
     context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 
     context->PSSetShader(m_psSimPixelShader[1].get(), 0, 0);
@@ -1985,7 +1975,6 @@ void ShallowWaterEngine::timestep()
 	// read: w, B, xflux, yflux, dxdynew(hx,hy,dx,dy)
 	// write: dtx, dty
 
-	// context->CopyResource(m_psSimTexture[19].get(),	st_psTriDigTexture_D1x[0].get());
 	context->ClearRenderTargetView(m_psSimRenderTargetView[18].get(), clear0);
 
 	vert_buf = m_psSimVertexBuffer10.get();
@@ -2472,7 +2461,6 @@ void ShallowWaterEngine::timestep()
 
     // Now do "pass 1" again, this means the H, U, V textures will be ready for the
     // next timestep.
-    // Also, the Normal texture will be created at this point.
 
     // first need to unbind 'old_state' from the pixel shader (as it is the target for our 'H' texture)
     context->PSSetShaderResources(0, 1, &pNULL);
@@ -2484,12 +2472,11 @@ void ShallowWaterEngine::timestep()
 
     vert_buf = m_psSimVertexBuffer11.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, normal_target, dxdynew_target};
-	context->OMSetRenderTargets(5, &p1_tgt[0], 0); // SOON
+	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, dxdynew_target};
+	context->OMSetRenderTargets(4, &p1_tgt[0], 0); // SOON
 	context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
     context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
     context->PSSetShaderResources(1, 1, &bottom_tex);
-	context->PSSetShaderResources(3, 1, &max_flow_depth_tex);
 	context->PSSetShaderResources(8, 1, &F_G_star_old_gradients_tex); // SOON
 
     context->Draw(6, 0);
@@ -2529,7 +2516,7 @@ void ShallowWaterEngine::timestep()
         const float stepEnd = total_time + current_timestep;
         matrixOutputTime += double(current_timestep);
         applyDueRuptures(stepEnd,1-sim_idx);
-        if (initSetting.saveMaxWave) accumulateMaxEta(1-sim_idx);
+        updatePeak(1-sim_idx);
 		//// Dumping to file ////
 		const bool gaugesDue = initSetting.doLog && timestep_count % initSetting.logStep == 0;
         const bool domainDue = initSetting.fullDomainLog && timestep_count % initSetting.fullDomainStep == 0;
@@ -2583,7 +2570,7 @@ void ShallowWaterEngine::afterTimestep()
 	}
 
 	if (initSetting.saveInundation){
-		dumpInundationToFile(context, m_psMaxFlowDepthTexture.get());
+		dumpInundationToFile(context, m_psSimTexture[peak_index].get());
 		initSetting.saveInundation = false;
 	}
 
@@ -2602,10 +2589,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
 
 		shiftTerrainSlider(- GetSetting("Tide/Surge/SLR") + shift_terrain);
 
-		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		context->ClearRenderTargetView(m_psMaxFlowDepthRenderTargetView.get(), clear0);
-		// The staged maximum lives in normal alpha. Discard it as well.
-		context->ClearRenderTargetView(m_psSimRenderTargetView[6].get(), clear0);
+		updatePeak(sim_idx, true);
 
 		shift_terrain  =  GetSetting("Tide/Surge/SLR");
 	}
@@ -3308,10 +3292,9 @@ void ShallowWaterEngine::renderScene(ID3D11RenderTargetView* render_target_view,
 
     ID3D11ShaderResourceView * heightfield_tex = m_psTerrainTextureView.get();
     ID3D11ShaderResourceView * water_tex = m_psSimTextureView[sim_idx].get();   // {w, hu, hv, unused}
-    ID3D11ShaderResourceView * normal_tex = m_psSimTextureView[6].get();     // {nX, nY, nZ, staged max flow depth}
     ID3D11ShaderResourceView * skybox_tex = m_psSkyboxView.get();
     ID3D11ShaderResourceView * grass_tex = m_psGrassTextureView.get();
-	ID3D11ShaderResourceView * max_flow_depth_tex = m_psMaxFlowDepthTextureView.get();
+	ID3D11ShaderResourceView * peak_tex = m_psSimTextureView[peak_index].get();
 	ID3D11ShaderResourceView * grid_tex = m_psGridTextureView.get();
 	ID3D11ShaderResourceView * colormap_tex = m_psColormapTextureView.get();
     ID3D11SamplerState * linear_sampler = m_psLinearSamplerState.get();
@@ -3322,8 +3305,7 @@ void ShallowWaterEngine::renderScene(ID3D11RenderTargetView* render_target_view,
     // vertex shader resources
     context->VSSetShaderResources(0, 1, &heightfield_tex);
     context->VSSetShaderResources(1, 1, &water_tex);
-    context->VSSetShaderResources(2, 1, &normal_tex);
-	context->VSSetShaderResources(4, 1, &max_flow_depth_tex);
+	context->VSSetShaderResources(4, 1, &peak_tex);
 
     ID3D11Buffer * cst_buf = graphicsBuffer;
     context->VSSetConstantBuffers(0, 1, &cst_buf);
@@ -3601,13 +3583,12 @@ void ShallowWaterEngine::createShadersAndInputLayout()
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass2", m_psSimPixelShader[1]);
 	CreatePixelShader(device, compute_hlsl.c_str(), "Pass2A", m_psSimPixelShader[3]); // SOON
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass3Predictor", m_psSimPixelShader[2]);
-    if (initSetting.saveMaxWave) {
-        Coercri::ComPtrWrapper<ID3DBlob> peakBytecode;
-        CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex);
-        CreatePixelShader(device, compute_hlsl.c_str(),
-            initSetting.okada_enabled && initSetting.okadaBottomDeform ?
-                "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel);
-    }
+    Coercri::ComPtrWrapper<ID3DBlob> peakBytecode;
+    CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex);
+    CreatePixelShader(device, compute_hlsl.c_str(),
+        initSetting.okada_enabled && initSetting.okadaBottomDeform ?
+            "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel);
+    CreatePixelShader(device, compute_hlsl.c_str(), "PeakResetDepth", peakResetDepthPixel);
 
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
 	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader);
@@ -3872,17 +3853,6 @@ void ShallowWaterEngine::createTerrainTexture()
 				  m_psMetricTexture,
 				  &m_psMetricTextureView,
 				  0); // jewon
-
-    CreateTexture(device,
-				  GetIntSetting("mesh_size_x") + 4,
-				  GetIntSetting("mesh_size_y") + 4,
-				  0,  // initial data
-				  DXGI_FORMAT_R32_FLOAT,
-				  false,  // staging
-				  m_psMaxFlowDepthTexture,
-				  &m_psMaxFlowDepthTextureView,
-				  &m_psMaxFlowDepthRenderTargetView);
-
 }
 
 
@@ -4470,6 +4440,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     sd.SysMemPitch = (nx+4) * 4 * sizeof(float);
 
     for (int i = 0; i < NUM_OF_TEXTURES; ++i) {
+        if (i == 6) continue; // reserved: unused Normal texture removed
         CreateTexture(device,
                       nx + 4,
                       ny + 4,
@@ -4482,20 +4453,23 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 
     // The first two textures already contain the actual initial state.
-    // Reuse the CPU buffer to seed the peak with t=0 (including lows).
-    if (initSetting.saveMaxWave) {
-        progress.next("Initializing maximum wave-height tracking...");
-        for (int j=0;j<ny+4;++j) for (int i=0;i<nx+4;++i) {
-            const size_t cell=size_t(j)*(nx+4)+i;
-            const float w=ic[4*cell], bed=g_bottom[cell].BA;
-            ic[4*cell]=outputEta(w,bed);
-            ic[4*cell+1]=std::max(0.0f,w-bed);
-            ic[4*cell+2]=ic[4*cell+3]=0.0f;
-        }
-        context->UpdateSubresource(m_psSimTexture[TEMPT_STATE].get(),0,nullptr,
-                                   &ic[0],sd.SysMemPitch,0);
-        maxWaveDirty=true;
+    // Seed the active peak from t=0 (including signed lows). Every update
+    // overwrites the entire scratch texture, so it needs no initialization.
+    progress.next("Initializing peak tracking...");
+    peak_index = PEAK_SLOT_A;
+    peak_scratch_index = PEAK_SLOT_B;
+    for (int j=0;j<ny+4;++j) for (int i=0;i<nx+4;++i) {
+        const size_t cell=size_t(j)*(nx+4)+i;
+        const float w=ic[4*cell], bed=g_bottom[cell].BA;
+        const float h=std::max(0.0f,w-bed);
+        ic[4*cell]=outputEta(w,bed);
+        ic[4*cell+1]=h;
+        ic[4*cell+2]=h;
+        ic[4*cell+3]=0.0f;
     }
+    context->UpdateSubresource(m_psSimTexture[peak_index].get(),0,nullptr,
+                               &ic[0],sd.SysMemPitch,0);
+    maxWaveDirty=initSetting.saveMaxWave;
 
 	if (initSetting.isBoussinesq) { // jewon removeing SRV RTV for boussinesq shaders
         progress.next("Creating Boussinesq solver matrices...");
@@ -4870,10 +4844,6 @@ void ShallowWaterEngine::fillTerrainTexture()
 								   (nx+4) * 16,
 								   0);
 
-		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq off
-		context->ClearRenderTargetView(m_psMaxFlowDepthRenderTargetView.get(), clear0);
-		// Pass 1 is bootstrapped below; it overwrites the staged maximum.
-
         // Loop through and change h values back into w values
         for (int j = 0; j < ny+4; ++j) {
             char * row_ptr = reinterpret_cast<char*>(m.msr.pData) + j * m.msr.RowPitch;
@@ -4890,6 +4860,7 @@ void ShallowWaterEngine::fillTerrainTexture()
 
     // Copy water texture back to the GPU
     context->CopyResource(m_psSimTexture[sim_idx].get(), m_psFullSizeStagingTexture.get());
+    updatePeak(sim_idx, true);
 
     // need to re-bootstrap
     bootstrap_needed = true;
@@ -4942,11 +4913,6 @@ void ShallowWaterEngine::fillTerrainTextureLite()
                                &g_metric[0],
                                (nx+4) * 16,
                                0); // slab pitch
-
-	const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq off
-	context->ClearRenderTargetView(m_psMaxFlowDepthRenderTargetView.get(), clear0);
-	// Pass 1 is bootstrapped below; it overwrites the staged maximum.
-
 
     // need to re-bootstrap
     bootstrap_needed = true;
@@ -6194,6 +6160,7 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
                                    m_psSimTexture[sim_idx].get(),  // src texture -- current state
                                    0,  // subresource
                                    0);
+	{
 	MapTexture m(*context, *m_psFullSizeStagingTexture);
 
 
@@ -6229,6 +6196,8 @@ void ShallowWaterEngine::shiftTerrainSlider(float shift_up)
 
         }
     }
+
+	} // Unmap the edited state before copying it back to the GPU.
 
     context->UpdateSubresource(m_psBottomTexture.get(),  // dest texture
                                0,  // subresource

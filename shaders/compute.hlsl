@@ -194,7 +194,8 @@ Texture2D<float4> txMetric : register( t18 );
 Texture2D<float4> txState : register( t0 );
 Texture2D<float4> txDXDYnew : register(t13); // SOON
 Texture2D<float4> txLocalTime : register(t16); // SOON
-Texture2D<float4> txTempt : register(t17); // SOON
+// Peak history: (eta_max, h_at_eta_max, h_max, unused)
+Texture2D<float4> txPeak : register(t17);
 
 // .r = dU1_dt (for w)
 // .g = dU2_dt (for hu)
@@ -229,17 +230,6 @@ Texture2D<float4> myRHS : register( t0 );
 Texture2D<float4> txH : register( t0 );
 Texture2D<float4> txU : register( t1 );
 Texture2D<float4> txV : register( t2 );
-
-// normal texture
-// r = nX
-// g = nY
-// b = nZ
-// a = staged maximum flow depth (written by Pass 1, consumed by Pass 2)
-
-Texture2D<float4> txNormal : register( t3 );
-
-// Persistent maximum flow depth (scalar, R32_FLOAT), read by Pass 1.
-Texture2D<float> txMaxFlowDepth : register( t3 );
 
 // .r = 1 (w-flux)
 // .g = 2 (hu-flux)
@@ -287,8 +277,7 @@ struct PASS_1_OUTPUT {
     float4 h  : SV_TARGET0;    // {hN, hE, hS, hW}
     float4 u  : SV_TARGET1;    // {uN, uE, uS, uW}
     float4 v  : SV_TARGET2;    // {vN, vE, vS, vW}
-    float4 n  : SV_TARGET3;    // {nX, nY, nZ, staged max flow depth}
-	float4 dxdynew : SV_TARGET4;    // (dxnew, dy_new, hbar_x, hbar_y)
+	float4 dxdynew : SV_TARGET3;    // (dxnew, dy_new, hbar_x, hbar_y)
 };
 
 struct PASS_2_OUTPUT {
@@ -296,7 +285,6 @@ struct PASS_2_OUTPUT {
     float4 yflux : SV_TARGET1;   // {Hy1, Hy2, Hy3, unused}
 	float4 xfluxG : SV_TARGET2;   // {Hx1, Hx2, Hx3, unused}
 	float4 yfluxG : SV_TARGET3;   // {Hy1, Hy2, Hy3, unused}
-	float maxFlowDepth : SV_TARGET4; // persistent maximum flow depth
 };
 
 struct PASS_2A_OUTPUT {
@@ -572,8 +560,7 @@ float NumericalFlux(float aplus, float aminus, float Fplus, float Fminus, float 
 //
 // t0: txState
 // t1: txBottom
-// t3: txMaxFlowDepth
-// Output: txH, txU, txV, txNormal (with staged max depth), dxdynew
+// Output: txH, txU, txV, dxdynew
 //
 // Runs on bulk + first ghost layer either side
 PASS_1_OUTPUT Pass1(VS_OUTPUT input)
@@ -611,8 +598,6 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
 	const float dx_global_sph = coslat_here * dx_global;
 	const float dy_global_sph = dy_global; 						// jewon reconstruct
-	const float inv_dx_global_sph = 1.0f / abs(dx_global_sph);  // jewon reconstruct
-	const float inv_dy_global_sph = 1.0f / abs(dy_global_sph);  // jewon reconstruct
 
     // Reconstruct w, hu and hv at the four cell edges (N, E, S, W)
 
@@ -762,27 +747,7 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
 	CalcUV2(output.h, hu, hv, output.u, output.v); // SOON
 
-    // Calculate normal
-
-    float3 normal;
-    //normal.x = (w.g - w.a) * one_over_dx;
-    //normal.y = (w.r - w.b) * one_over_dy;
-    //normal.z = -1;
-    // normal.x = (in_west.r - in_east.r) * one_over_dx;
-	// normal.y = (in_south.r - in_north.r) * one_over_dy;
-	normal.x = (in_west.r - in_east.r) * inv_dx_global_sph;  // jewon reconstruct
-	normal.y = (in_south.r - in_north.r) * inv_dy_global_sph;// jewon reconstruct
-    normal.z = 2;
-	normal = normalize(normal);
-
-	float maxInundatedDepth = max((h.r + h.g + h.b + h.a)/4.0f, txMaxFlowDepth.Load(idx));
-
-    // Reuse the unused alpha channel instead of a separate scalar render target.
-    output.n = float4(normal.x, normal.y, normal.z, maxInundatedDepth);
 	output.dxdynew = float4(dx_local_sph, dy_local, 0.5f * (h.g + h.a) * dx_local_sph / dx_global_sph, 0.5f * (h.r + h.b) * dy_local / dy_global); // dxnew, dynew, hx, hy
-//	output.tempt = float4(max(txBottom.Load(idx).g, txBottom.Load(idx + int3(1, 0, 0)).g) - 0.35f, 0, 0, 0);
-	// output.tempt = float4(dy_local, 0, 0, 0);
-//	output.tempt = float4(0.5f*(txBottom.Load(idx).b+txBottom.Load(idx+int3(1,0,0)).b), 0, 0, 0);
 	return output;
 }
 
@@ -791,9 +756,8 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 // t0: txH
 // t1: txU
 // t2: txV
-// t3: txNormal (alpha contains staged maximum flow depth)
 //
-// Output: txXFlux, txYFlux, gravitational fluxes, persistent max flow depth
+// Output: txXFlux, txYFlux, gravitational fluxes
 //
 // Runs on bulk + first ghost layer to west and south only
 PASS_2_OUTPUT Pass2( VS_OUTPUT input )
@@ -905,7 +869,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		h_here.r * (half_g * h_here.r),
 		hS_north * vS_north - h_here.r * v_here.r);
 
-	output.maxFlowDepth = txNormal.Load(idx).a;
     return output;
 }
 
@@ -1343,7 +1306,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 	float friction_ = FrictionCalc(in_state_here.g, in_state_here.b, h);
 
-	// const float tempt = txTempt.Load(idx).r;
 
 
 	// jewon spherical coordinates
@@ -1537,7 +1499,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 }
 
 
- // Accumulate signed surface displacement only from the completed state.
+// Accumulate signed surface displacement and cell-center depth from the completed state.
 float4 PeakFullscreen(uint id : SV_VertexID) : SV_Position
 {
     return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0);
@@ -1549,8 +1511,13 @@ float4 PeakUpdate(float4 pos : SV_Position) : SV_Target
     const float bed = txBottom.Load(idx).b;
     const float h = max(0.0f, w - bed);
     const float eta = (bed < seaLevel || h > 0.0f) ? w - seaLevel : 0.0f;
-    const float4 previous = txTempt.Load(idx);
-    return eta > previous.r ? float4(eta, h, 0, 0) : previous;
+    float4 peak = txPeak.Load(idx);
+    if (eta > peak.r) {
+        peak.r = eta;
+        peak.g = h;
+    }
+    peak.b = max(peak.b, h);
+    return peak;
 }
 
 // Moving-bottom runs must not treat newly subsided, dry terrain as eta.
@@ -1560,9 +1527,22 @@ float4 PeakUpdateMovingBottom(float4 pos : SV_Position) : SV_Target
     const float w = txState.Load(idx).r;
     const float bed = txBottom.Load(idx).b;
     const float h = max(0.0f, w - bed);
-    const float4 previous = txTempt.Load(idx);
+    float4 peak = txPeak.Load(idx);
     const float eta = w - seaLevel;
-    return h > 0.0f && eta > previous.r ? float4(eta, h, 0, 0) : previous;
+    if (h > 0.0f && eta > peak.r) {
+        peak.r = eta;
+        peak.g = h;
+    }
+    peak.b = max(peak.b, h);
+    return peak;
+}
+
+// Manual terrain/tide edits restart inundation history but retain the wave peak.
+float4 PeakResetDepth(float4 pos : SV_Position) : SV_Target
+{
+    const int3 idx = int3(int2(pos.xy), 0);
+    const float h = max(0.0f, txState.Load(idx).r - txBottom.Load(idx).b);
+    return float4(txPeak.Load(idx).rg, h, 0.0f);
 }
 
 float4 CopyFromXxAndXy( VS_OUTPUT input ) : SV_Target

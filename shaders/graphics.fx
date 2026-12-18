@@ -100,8 +100,18 @@ Texture2D<float4> txGrid : register( t3 );
 
 Texture2D<float4> txWater : register( t1 );
 
-// Peak history: (eta_max, h_at_eta_max, h_max, unused).
-Texture2D<float4> txPeak : register( t4 );
+// normal texture
+
+// r = nX
+// g = nY
+// b = nZ
+// a = staged maximum flow depth (not used for rendering)
+
+Texture2D<float4> txNormal : register( t2 );
+
+// Maximum flow depth (scalar, R32_FLOAT).
+Texture2D<float> txMaxFlowDepth : register( t4 );
+
 
 
 // Constant Buffers
@@ -183,7 +193,8 @@ struct WATER_PS_INPUT {
 	float u : U_VELOCITY;   // u velocity
 	float v : V_VELOCITY;   // v velocity
 	float vorticity : VORTICITY;
-	float maxEta : MAX_ETA;
+	float B : BOTTOM_HEIGHT;
+	float maxFlowDepth : AUXILIARY;
 };
 
 struct SKYBOX_PS_INPUT {
@@ -201,7 +212,7 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
 	const int3 idx = int3(input.pos.x, input.pos.y, 0);
     const float B = txHeightfield.Load(idx).r;
     output.B = B;
-	output.maxFlowDepth = txPeak.Load(idx).b;
+	output.maxFlowDepth = txMaxFlowDepth.Load(idx);
 
     // lookup texture values at the input point
     const int3 tpos = int3(input.pos.x, input.pos.y, 0);
@@ -274,7 +285,8 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
 
     const float3 ground_tex = txHeightfield.Load(idx);
     const float B =  ground_tex.r;
-	output.maxEta = txPeak.Load(idx).r;
+	output.B = B;
+	output.maxFlowDepth = txMaxFlowDepth.Load(idx);
 
 
     // lookup the water level
@@ -356,7 +368,7 @@ float4 WaterPixelShader( WATER_PS_INPUT input ) : SV_Target
 		} else if (water_shading == 5){ // vorticity
 			colormap_u = (input.vorticity - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		} else if (water_shading == 6){ // max eta
-			colormap_u = (input.maxEta - water_colormap_min) / (water_colormap_max - water_colormap_min);
+			colormap_u = (input.maxFlowDepth + input.B - water_colormap_min) / (water_colormap_max - water_colormap_min);
 		}
 
 		surface = txColormap.Sample(samLinear, float2(clamp(colormap_u,0.01,.99),0.5f)).rgb;

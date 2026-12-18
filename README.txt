@@ -144,21 +144,16 @@ conditions (e.g. periodic exchange or sponge damping).
   faults have already been applied. The CBF stores signed displacement
   relative to still water (dry terrain is zero). The binary uses CELINI01,
   uint32 nx, ny, float32 time=0, then interleaved float32 eta and water depth.
-* [output.eta_max] enabled = true (default) writes cumulative signed maximum
-  eta and depth at that maximum as separate eta_max_t_*.bin and
-  eta_max_h_at_max_t_*.bin grids, with eta_max.index.csv identifying the
-  latest complete checkpoint. Each grid stores CELGRD01, uint32 nx, ny,
-  float64 snapshot time, then row-major float32 values in metres. The GPU
-  accumulation includes t=0 and every completed step, including boundary
-  effects and timed ruptures, regardless of log_step.
-  Simulation slots 19 and 21 hold ping-pong RGBA32F peak history: R = signed
-  eta_max, G = cell-center depth at that eta maximum, B = independent maximum
-  cell-center depth (h_max), A = unused. Peak tracking remains active even
-  when eta_max file output is disabled; maximum eta shading uses R, and
-  inundation shading/export uses B. Manual terrain/tide edits restart B
-  from the edited state while retaining R/G. Timed ruptures retain all history.
-  The files are independent of output.ranges and output.full; set enabled =
-  false to disable file output. The old [max_eta] is no longer used.
+* [output.eta_max] enabled = true (default) writes eta_max.bin (rolling checkpoint),
+  eta_max.cbf (signed maximum eta) and eta_max_h_at_max.cbf (depth at that
+  maximum). The GPU accumulation includes t=0 and every completed step,
+  including boundary effects and timed ruptures, regardless of log_step.
+  The binary uses CELMAX02, uint32 nx,ny, float32 time, then interleaved
+  float32 eta_max and h_at_max. Both eta outputs use fixed names in
+  output.directory and are independent of output.ranges and output.full.
+  Set enabled = false to disable either. The old [max_eta] is no longer used.
+  All eta CBFs have [nlon] nx, [nlat] ny, a separator and ny rows of nx
+  values, ordered west to east and south to north without ghost cells.
   eta = w - still_water_elevation_m; cells above still water that are dry
   have zero eta, not the elevation of the land.
 * [debug]: enabled = true saves startup_timing.csv alongside the case input,
@@ -258,7 +253,7 @@ Example additions to a control.toml (illustrative values):
     [output.eta_init]
     enabled = false
 
-    # eta_max binary checkpoints
+    # eta_max.cbf
     [output.eta_max]
     enabled = false
 

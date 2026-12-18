@@ -105,12 +105,12 @@ Texture2D<float4> txWater : register( t1 );
 // r = nX
 // g = nY
 // b = nZ
-// a = unused
+// a = staged maximum flow depth (not used for rendering)
 
 Texture2D<float4> txNormal : register( t2 );
 
 // Maximum flow depth (scalar, R32_FLOAT).
-Texture2D<float> txAuxiliary1 : register( t4 );
+Texture2D<float> txMaxFlowDepth : register( t4 );
 
 
 
@@ -212,7 +212,7 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
 	const int3 idx = int3(input.pos.x, input.pos.y, 0);
     const float B = txHeightfield.Load(idx).r;
     output.B = B;
-	output.maxFlowDepth = txAuxiliary1.Load(idx);
+	output.maxFlowDepth = txMaxFlowDepth.Load(idx);
 
     // lookup texture values at the input point
     const int3 tpos = int3(input.pos.x, input.pos.y, 0);
@@ -286,7 +286,7 @@ WATER_PS_INPUT WaterVertexShader( VS_INPUT input )
     const float3 ground_tex = txHeightfield.Load(idx);
     const float B =  ground_tex.r;
 	output.B = B;
-	output.maxFlowDepth = txAuxiliary1.Load(idx);
+	output.maxFlowDepth = txMaxFlowDepth.Load(idx);
 
 
     // lookup the water level

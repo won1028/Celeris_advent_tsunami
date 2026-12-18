@@ -225,9 +225,9 @@ private:
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psBottomTextureView;
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psMetricTexture; // jewon
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psMetricTextureView; // jewon
-	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psAuxiliary1Texture, m_psAuxiliary2Texture;
-    Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psAuxiliary1TextureView, m_psAuxiliary2TextureView;
-    Coercri::ComPtrWrapper<ID3D11RenderTargetView> m_psAuxiliary1RenderTargetView, m_psAuxiliary2RenderTargetView;
+	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psMaxFlowDepthTexture;
+    Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psMaxFlowDepthTextureView;
+    Coercri::ComPtrWrapper<ID3D11RenderTargetView> m_psMaxFlowDepthRenderTargetView;
     Coercri::ComPtrWrapper<ID3D11Texture2D>        m_psApmTexture; // jewon txt
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psApmTextureView; // jewon txt
     Coercri::ComPtrWrapper<ID3D11RenderTargetView>   m_psApmRenderTargetView; // jewon txt
@@ -240,7 +240,7 @@ private:
     // [3] = V
     // [4] = XFLUX_advective
     // [5] = YFLUX_advective
-	// [6] = normals
+	// [6] = normals (RGB), staged maximum flow depth (A)
 	// [7] = old_gradients
 	// [8] = old_old_gradients
 	// [9] = scratch_gradients

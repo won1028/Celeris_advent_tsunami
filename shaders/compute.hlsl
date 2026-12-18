@@ -234,13 +234,12 @@ Texture2D<float4> txV : register( t2 );
 // r = nX
 // g = nY
 // b = nZ
-// a = unused
+// a = staged maximum flow depth (written by Pass 1, consumed by Pass 2)
 
 Texture2D<float4> txNormal : register( t3 );
 
-// Maximum flow depth (scalar, R32_FLOAT).
-Texture2D<float> txAuxiliary1 : register( t3 );
-Texture2D<float> txAuxiliary2 : register( t4 );
+// Persistent maximum flow depth (scalar, R32_FLOAT), read by Pass 1.
+Texture2D<float> txMaxFlowDepth : register( t3 );
 
 // .r = 1 (w-flux)
 // .g = 2 (hu-flux)
@@ -288,9 +287,8 @@ struct PASS_1_OUTPUT {
     float4 h  : SV_TARGET0;    // {hN, hE, hS, hW}
     float4 u  : SV_TARGET1;    // {uN, uE, uS, uW}
     float4 v  : SV_TARGET2;    // {vN, vE, vS, vW}
-    float4 n  : SV_TARGET3;    // {nX, nY, nZ, unused}
-	float aux : SV_TARGET4;    // maximum flow depth
-	float4 dxdynew : SV_TARGET5;    // (dxnew, dy_new, hbar_x, hbar_y)
+    float4 n  : SV_TARGET3;    // {nX, nY, nZ, staged max flow depth}
+	float4 dxdynew : SV_TARGET4;    // (dxnew, dy_new, hbar_x, hbar_y)
 };
 
 struct PASS_2_OUTPUT {
@@ -298,7 +296,7 @@ struct PASS_2_OUTPUT {
     float4 yflux : SV_TARGET1;   // {Hy1, Hy2, Hy3, unused}
 	float4 xfluxG : SV_TARGET2;   // {Hx1, Hx2, Hx3, unused}
 	float4 yfluxG : SV_TARGET3;   // {Hy1, Hy2, Hy3, unused}
-	float auxiliary : SV_TARGET4; // maximum flow depth
+	float maxFlowDepth : SV_TARGET4; // persistent maximum flow depth
 };
 
 struct PASS_2A_OUTPUT {
@@ -574,7 +572,8 @@ float NumericalFlux(float aplus, float aminus, float Fplus, float Fminus, float 
 //
 // t0: txState
 // t1: txBottom
-// Output: txH, txU, txV, txNormal
+// t3: txMaxFlowDepth
+// Output: txH, txU, txV, txNormal (with staged max depth), dxdynew
 //
 // Runs on bulk + first ghost layer either side
 PASS_1_OUTPUT Pass1(VS_OUTPUT input)
@@ -776,11 +775,10 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
     normal.z = 2;
 	normal = normalize(normal);
 
-	float maxInundatedDepth = max((h.r + h.g + h.b + h.a)/4.0f, txAuxiliary1.Load(idx));
+	float maxInundatedDepth = max((h.r + h.g + h.b + h.a)/4.0f, txMaxFlowDepth.Load(idx));
 
-    output.n = float4(normal.x, normal.y, normal.z, 0);
-
-	output.aux = maxInundatedDepth;
+    // Reuse the unused alpha channel instead of a separate scalar render target.
+    output.n = float4(normal.x, normal.y, normal.z, maxInundatedDepth);
 	output.dxdynew = float4(dx_local_sph, dy_local, 0.5f * (h.g + h.a) * dx_local_sph / dx_global_sph, 0.5f * (h.r + h.b) * dy_local / dy_global); // dxnew, dynew, hx, hy
 //	output.tempt = float4(max(txBottom.Load(idx).g, txBottom.Load(idx + int3(1, 0, 0)).g) - 0.35f, 0, 0, 0);
 	// output.tempt = float4(dy_local, 0, 0, 0);
@@ -793,9 +791,9 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 // t0: txH
 // t1: txU
 // t2: txV
-// t3: normal_tex
+// t3: txNormal (alpha contains staged maximum flow depth)
 //
-// Output: txXFlux and txYFlux
+// Output: txXFlux, txYFlux, gravitational fluxes, persistent max flow depth
 //
 // Runs on bulk + first ghost layer to west and south only
 PASS_2_OUTPUT Pass2( VS_OUTPUT input )
@@ -907,7 +905,7 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		h_here.r * (half_g * h_here.r),
 		hS_north * vS_north - h_here.r * v_here.r);
 
-	output.auxiliary = txAuxiliary2.Load(idx);
+	output.maxFlowDepth = txNormal.Load(idx).a;
     return output;
 }
 

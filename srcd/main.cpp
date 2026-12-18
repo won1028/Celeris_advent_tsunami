@@ -40,6 +40,7 @@
 #include "toml_case.hpp"
 #include "terrain_heightfield.hpp"
 #include "startup_progress.hpp"
+#include "window_layout.hpp"
 
 #include "coercri/dx11/gfx/dx11_gfx_driver.hpp"
 #include "coercri/dx11/gfx/dx11_window.hpp"
@@ -98,6 +99,36 @@ namespace {
 		return s == "Cartesian" || s == "cartesian" || s == "CARTESIAN";
 	}
 	
+    // Fit the initial simulation client area to the physical domain. The
+    // right-side control panel and non-client frame consume separate space.
+    // Use the current monitor's work area (taskbar excluded), not its full
+    // pixel dimensions, and keep the window centered on that monitor.
+    bool FitInitialDomainWindow(Coercri::DX11Window& window,int panelWidth)
+    {
+        DXGI_SWAP_CHAIN_DESC desc={};
+        if (FAILED(window.getSwapChain()->GetDesc(&desc)) || !desc.OutputWindow) return false;
+        HWND hwnd=desc.OutputWindow;
+        MONITORINFO monitor={};
+        monitor.cbSize=sizeof(monitor);
+        RECT outer={},client={};
+        if (!GetMonitorInfo(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor) ||
+            !GetWindowRect(hwnd,&outer) || !GetClientRect(hwnd,&client)) return false;
+
+        const int frameWidth=std::max(0,int((outer.right-outer.left)-(client.right-client.left)));
+        const int frameHeight=std::max(0,int((outer.bottom-outer.top)-(client.bottom-client.top)));
+        const int workWidth=int(monitor.rcWork.right-monitor.rcWork.left);
+        const int workHeight=int(monitor.rcWork.bottom-monitor.rcWork.top);
+        const auto map=WindowLayout::fitDomain(GetSetting("valley_width"),GetSetting("valley_length"),
+            workWidth-frameWidth-panelWidth,workHeight-frameHeight);
+        if (map.width<=0 || map.height<=0) return false;
+        const int fullWidth=map.width+panelWidth+frameWidth;
+        const int fullHeight=map.height+frameHeight;
+        const int x=monitor.rcWork.left+(workWidth-fullWidth)/2;
+        const int y=monitor.rcWork.top+(workHeight-fullHeight)/2;
+        // The existing WM_SIZE handler updates the DXGI swap-chain buffers.
+        return SetWindowPos(hwnd,nullptr,x,y,fullWidth,fullHeight,SWP_NOZORDER|SWP_NOACTIVATE)!=FALSE;
+    }
+
     void UpdateMousePick(int mx, int my, ShallowWaterEngine &engine, float &bed)
     {
         float wx, wy, wz, d, u, v;
@@ -424,9 +455,19 @@ int real_main()
     listener.reset(new MyListener(*engine, gui_manager, *window));
     window->addWindowListener(listener.get());
 	
-	if (initSetting.graphics.maximized){
-		listener->maximizeWindow();
-	}
+    if (initSetting.graphics.maximized) {
+        listener->maximizeWindow();
+    } else {
+        // Width/length are now authoritative: the terrain loader may have
+        // replaced the TOML dimensions with the bathymetry's physical extents.
+        gfx_driver->getDeviceContext()->OMSetRenderTargets(0,nullptr,nullptr);
+        FitInitialDomainWindow(*window,GUI_WIDTH);
+    }
+    // The WM_SIZE notification is normally synchronous, but synchronize
+    // explicitly before the first fitted camera move even if size is unchanged.
+    int initialWidth=0,initialHeight=0;
+    window->getSize(initialWidth,initialHeight);
+    listener->updateViewportSize(initialWidth,initialHeight);
 
     setup.next("Resolving gauge locations...");
 	update_geo_gauges_to_grid_indices(); // jewon log

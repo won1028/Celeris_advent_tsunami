@@ -452,8 +452,9 @@ struct InitSetting {
     bool saveInitialEta = true;
     bool fullDomainHuHv = false, rangeHuHv = false;
     bool videoEnabled = false;
-    int videoFps = 30;
+    int videoFps = 24;
     std::uint32_t videoBitrateBps = 0; // 0: automatic resolution/FPS-based bitrate.
+    int videoResolution = 1080; // 16:9 bounding resolution; 0: native viewport.
     bool videoSpeedup = false;
     double videoLengthSeconds = 60;
     int fullDomainStep = 100, rangeLogStep = 100;

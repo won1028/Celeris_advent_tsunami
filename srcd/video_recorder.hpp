@@ -8,7 +8,7 @@
 // map viewport to a shared GPU ring; a separate device/worker encodes it.
 class ScreenVideoRecorder {
 public:
-    ScreenVideoRecorder(const std::string& directory, unsigned fps, std::uint32_t bitrateBps,
+    ScreenVideoRecorder(const std::string& directory, unsigned fps, std::uint32_t bitrateBps, unsigned resolution,
                         bool speedup, double modelDuration, double videoLength);
     bool captureDue(double modelTime) const noexcept;
     ~ScreenVideoRecorder();

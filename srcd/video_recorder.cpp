@@ -66,12 +66,14 @@ public:
 
 struct Size { UINT width, height; };
 
-// NV12 requires even dimensions. Keep a fixed recording resolution, with a
-// 1080p-class cap to avoid large encodes stealing bandwidth from the solver.
-Size videoSize(UINT width, UINT height)
+// NV12 requires even dimensions. A selected resolution bounds the original
+// map viewport within a 16:9 box, without stretching or upscaling. Zero
+// keeps the actual viewport size. The MP4 retains its initial frame size.
+Size videoSize(UINT width, UINT height, unsigned resolution)
 {
-    const double scale = std::min(1.0,std::min(1920.0/width,1080.0/height));
-    return {std::max(2u,UINT(width*scale)&~1u),std::max(2u,UINT(height*scale)&~1u)};
+    const double scale = resolution ?
+        std::min(1.0,std::min((16.0*resolution/9.0)/width,double(resolution)/height)) : 1.0;
+    return {std::max(2u,UINT(std::lround(width*scale))&~1u),std::max(2u,UINT(std::lround(height*scale))&~1u)};
 }
 
 // Fit changed viewport sizes into the initial MP4 dimensions without stretch.
@@ -551,14 +553,15 @@ struct ScreenVideoRecorder::Impl {
         ComPtr<ID3D11VideoProcessorInputView> view;
     };
 
-    Impl(const std::string& dir,unsigned rate,std::uint32_t bitrate,bool fixed,double duration,double length)
-        : directory(dir),fps(rate),bitrateBps(bitrate),speedup(fixed),modelDuration(duration),
+    Impl(const std::string& dir,unsigned rate,std::uint32_t bitrate,unsigned heightLimit,bool fixed,double duration,double length)
+        : directory(dir),fps(rate),bitrateBps(bitrate),resolution(heightLimit),speedup(fixed),modelDuration(duration),
           targetFrames(fixed ? VideoTiming::frameCount(rate,length) : 0)
     {
         require(!speedup || (std::isfinite(modelDuration) && modelDuration>0),
                 "Video speedup requires a finite positive simulation duration");
         appendVideoLog(directory,"New recording: "+std::to_string(fps)+" fps, bitrate "+
-            (bitrateBps ? std::to_string(bitrateBps)+" bps" : "auto")+
+            (bitrateBps ? std::to_string(bitrateBps)+" bps" : "auto")+", resolution "+
+            (resolution ? std::to_string(resolution)+"p limit" : "native")+
             (speedup ? ", fixed duration, target frames: "+std::to_string(targetFrames) : ", real time")+
             ", waiting for first screen frame");
     }
@@ -687,7 +690,7 @@ struct ScreenVideoRecorder::Impl {
         }
         if (!worker.joinable()) {
             const auto luid=adapterLuid(device);
-            const auto output=videoSize(size.width,size.height);
+            const auto output=videoSize(size.width,size.height,resolution);
             worker=std::thread([this,luid,output]{run(luid,output);});
         }
         for (unsigned k=0;k<RingSize;++k) {
@@ -801,6 +804,7 @@ struct ScreenVideoRecorder::Impl {
     std::string directory;
     unsigned fps;
     const std::uint32_t bitrateBps;
+    const unsigned resolution;
     const bool speedup;
     const double modelDuration;
     const std::uint64_t targetFrames;
@@ -823,8 +827,8 @@ struct ScreenVideoRecorder::Impl {
 };
 
 ScreenVideoRecorder::ScreenVideoRecorder(const std::string& directory,unsigned fps,std::uint32_t bitrateBps,
-                                         bool speedup,double modelDuration,double videoLength)
-    : impl(new Impl(directory,fps,bitrateBps,speedup,modelDuration,videoLength)) {}
+                                         unsigned resolution,bool speedup,double modelDuration,double videoLength)
+    : impl(new Impl(directory,fps,bitrateBps,resolution,speedup,modelDuration,videoLength)) {}
 bool ScreenVideoRecorder::captureDue(double modelTime) const noexcept
 {
     return impl->captureDue(modelTime);

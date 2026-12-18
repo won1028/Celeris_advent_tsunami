@@ -38,6 +38,9 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <string>
+#include <memory>
+
+class ScreenVideoRecorder;
 
 class ShallowWaterEngine;
 struct ImFont;
@@ -57,6 +60,7 @@ public:
     bool capturesKeyboard() const;
     bool capturesMouse() const;
     bool mapCursor(POINT& pixel) const;
+    void resetVideo();
     void switchPause() { paused = !paused; }
     bool getCameraReset(float&, float&, float&, float&, float&);
 private:
@@ -71,6 +75,9 @@ private:
     std::string saveDomainCapture(ShallowWaterEngine& engine);
     std::string captureStatus;
     bool captureFailed = false;
+    std::unique_ptr<ScreenVideoRecorder> videoRecorder;
+    std::string videoStatus;
+    bool videoInitFailed = false;
     void createColorbarContext();
     void destroyColorbarContext();
     // Detached controls use a second ImGui context for the simulation overlay.

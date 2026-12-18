@@ -449,6 +449,7 @@ int real_main()
         
 		// R_MESH is currently used to reset simulation 
 		case R_MESH:
+            gui_manager.resetVideo();
             engine->remesh(g_reset_type);
 			update_geo_gauges_to_grid_indices(); // jewon log
 			if (initSetting.graphics.maximized){
@@ -562,6 +563,7 @@ int real_main()
         }
     }
 
+    gui_manager.resetVideo();
     engine->dumpMaxWaveToFile();
     return 0;
 }

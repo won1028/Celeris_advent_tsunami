@@ -17,6 +17,7 @@
   <Import Project="CelerisBuild.props" />
   <ItemGroup>
     <ClCompile Include="..\..\srcd\gui_manager.cpp" />
+    <ClCompile Include="..\..\srcd\video_recorder.cpp" />
     <ClCompile Include="..\..\srcd\settings.cpp" />
     <ClCompile Include="..\..\srcd\main.cpp" />
     <ClCompile Include="..\..\srcd\startup_progress.cpp" />

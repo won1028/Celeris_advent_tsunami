@@ -36,6 +36,7 @@
 
 #define NOMINMAX
 #include "gui_manager.hpp"
+#include "video_recorder.hpp"
 #include "startup_progress.hpp"
 #include "engine.hpp"
 #include "settings.hpp"
@@ -173,12 +174,20 @@ GuiManager::GuiManager(IDXGISwapChain* chain, ID3D11Device* device, ID3D11Device
 
 GuiManager::~GuiManager()
 {
+    resetVideo();
     destroyColorbarContext();
     RemoveWindowSubclass(popup ? popup : hwnd, GuiWindowProc, 1);
     if (popup) DestroyWindow(popup);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+}
+
+void GuiManager::resetVideo()
+{
+    videoRecorder.reset(); // Drain the bounded queue and finalize the MP4.
+    videoStatus.clear();
+    videoInitFailed = false;
 }
 
 void GuiManager::changePanelHost()
@@ -978,6 +987,11 @@ void GuiManager::draw(ID3D11RenderTargetView* target, ShallowWaterEngine& engine
             if (ImGui::Button("Domain Capture")) capture = CaptureRequest::Domain;
             if (ImGui::Button("Screen Capture")) capture = CaptureRequest::Screen;
             ImGui::TextWrapped("JPEG files are saved in the output captures folder.");
+            if (initSetting.videoEnabled) {
+                const auto status = videoRecorder ? videoRecorder->status() :
+                    (videoStatus.empty() ? "Waiting for video recording" : videoStatus);
+                ImGui::TextWrapped("%s",status.c_str());
+            }
             if (!captureStatus.empty()) {
                 if (captureFailed) ImGui::PushStyleColor(ImGuiCol_Text,IM_COL32(170,25,25,255));
                 ImGui::TextWrapped("%s",captureStatus.c_str());
@@ -1025,6 +1039,21 @@ void GuiManager::draw(ID3D11RenderTargetView* target, ShallowWaterEngine& engine
         }
     }
     context->OMSetRenderTargets(0, nullptr, nullptr);
+    if (initSetting.videoEnabled && !videoInitFailed) {
+        if (!videoRecorder) {
+            try {
+                videoRecorder.reset(new ScreenVideoRecorder(initSetting.logPath,unsigned(initSetting.videoFps)));
+            } catch (const std::exception& e) {
+                videoStatus = std::string("Video disabled: ") + e.what();
+                videoInitFailed = true;
+            } catch (...) {
+                videoStatus = "Video disabled: cannot initialize recorder";
+                videoInitFailed = true;
+            }
+        }
+        if (videoRecorder)
+            videoRecorder->capture(device,context,target,UINT(mapWidth),UINT(std::max(0L,client.bottom)));
+    }
     // Capture after GUI composition, before Present; the Screen image therefore
     // matches the actual map viewport and colorbar without capturing the controls.
     if (capture != CaptureRequest::None) {

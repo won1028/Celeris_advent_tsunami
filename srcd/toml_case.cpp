@@ -328,6 +328,8 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const std::string gauge = outputSection("gauges", "gauges");
     auto gauges=c.str(gauge+"locations_file");
     const bool loggingEnabled = c.value("output.enabled", true);
+    s.videoEnabled = c.value("output.video.enabled", false) && loggingEnabled;
+    s.videoFps = c.integer("output.video.fps", 30, 1, 120);
     s.doLog=c.value(gauge+"enabled",false);
     s.logStep=c.integer(gauge+"log_step",100,1,2147483647);
     auto directory = c.str("output.directory", "output");

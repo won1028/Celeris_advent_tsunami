@@ -450,6 +450,8 @@ struct InitSetting {
     bool debugEnabled = false; // Startup timing CSV and full-grid ghost-cell output (TOML [debug]).
     bool saveInitialEta = true;
     bool fullDomainHuHv = false, rangeHuHv = false;
+    bool videoEnabled = false;
+    int videoFps = 30;
     int fullDomainStep = 100, rangeLogStep = 100;
     std::string sharedTimePrefix;
     std::string gaugeOutput, fullDomainOutput;

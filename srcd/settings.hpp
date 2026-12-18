@@ -38,6 +38,7 @@
 #define SETTINGS_HPP
 
 #include <string>
+#include <cstdint>
 #include <vector>
 #include <algorithm>
 #include <fstream>
@@ -452,6 +453,7 @@ struct InitSetting {
     bool fullDomainHuHv = false, rangeHuHv = false;
     bool videoEnabled = false;
     int videoFps = 30;
+    std::uint32_t videoBitrateBps = 0; // 0: automatic resolution/FPS-based bitrate.
     bool videoSpeedup = false;
     double videoLengthSeconds = 60;
     int fullDomainStep = 100, rangeLogStep = 100;

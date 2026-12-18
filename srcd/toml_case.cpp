@@ -331,6 +331,12 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const bool loggingEnabled = c.value("output.enabled", true);
     s.videoEnabled = c.value("output.video.enabled", false) && loggingEnabled;
     s.videoFps = c.integer("output.video.fps", 30, 1, 120);
+    const double videoBitrateMbps = c.number("output.video.bitrate_mbps", 0);
+    const double videoBitrateBps = videoBitrateMbps * 1000000.0;
+    require(videoBitrateMbps >= 0 && (videoBitrateMbps == 0 || videoBitrateBps >= 1) &&
+            videoBitrateBps <= double(std::numeric_limits<std::uint32_t>::max()),
+            "Invalid output.video.bitrate_mbps: use 0 for auto or a positive bitrate within UINT32 range");
+    s.videoBitrateBps = static_cast<std::uint32_t>(std::llround(videoBitrateBps));
     s.videoSpeedup = c.value("output.video.speedup", false);
     s.videoLengthSeconds = c.number("output.video.vid_length_s", 60);
     require(s.videoLengthSeconds > 0, "output.video.vid_length_s must be positive");

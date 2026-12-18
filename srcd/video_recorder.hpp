@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d11.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -7,7 +8,7 @@
 // map viewport to a shared GPU ring; a separate device/worker encodes it.
 class ScreenVideoRecorder {
 public:
-    ScreenVideoRecorder(const std::string& directory, unsigned fps,
+    ScreenVideoRecorder(const std::string& directory, unsigned fps, std::uint32_t bitrateBps,
                         bool speedup, double modelDuration, double videoLength);
     bool captureDue(double modelTime) const noexcept;
     ~ScreenVideoRecorder();

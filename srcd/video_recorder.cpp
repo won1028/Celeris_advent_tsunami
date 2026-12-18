@@ -259,7 +259,7 @@ void confirmHardwareEncoder(IMFSinkWriter* writer,DWORD stream,const std::vector
 // device on the same adapter; the solver's SINGLETHREADED device is untouched.
 class Encoder {
 public:
-    Encoder(const LUID& luid,Size size,unsigned rate,const std::string& directory)
+    Encoder(const LUID& luid,Size size,unsigned rate,std::uint32_t requestedBitrate,const std::string& directory)
         : output(size),fps(rate)
     {
         const auto hardware=hardwareH264(luid);
@@ -295,8 +295,11 @@ public:
         ComPtr<IMFMediaType> h264, nv12;
         check(MFCreateMediaType(h264.GetAddressOf()),"Cannot create H.264 media type");
         mediaType(h264.Get(),MFVideoFormat_H264);
-        const UINT32 bitrate=UINT32(std::min(16000000ull,std::max(2000000ull,
-            static_cast<unsigned long long>(output.width)*output.height*fps/8)));
+        // Keep the previous 2–16 Mbps automatic range only when no explicit
+        // bitrate was requested. A manual value is already validated in bps.
+        const UINT32 bitrate=requestedBitrate ? requestedBitrate :
+            UINT32(std::min(16000000ull,std::max(2000000ull,
+                static_cast<unsigned long long>(output.width)*output.height*fps/8)));
         check(h264->SetUINT32(MF_MT_AVG_BITRATE,bitrate),"Cannot set H.264 bitrate");
         check(MFCreateMediaType(nv12.GetAddressOf()),"Cannot create NV12 media type");
         mediaType(nv12.Get(),MFVideoFormat_NV12);
@@ -315,7 +318,8 @@ public:
         path=reserveVideo(directory,fileStream);
         try {
             appendVideoLog(directory,"Opening MP4: "+path+" ("+std::to_string(output.width)+"x"+
-                std::to_string(output.height)+", "+std::to_string(fps)+" fps)");
+                std::to_string(output.height)+", "+std::to_string(fps)+" fps, target bitrate "+
+                std::to_string(bitrate)+" bps"+(requestedBitrate ? " manual)" : " auto)"));
             check(MFCreateSinkWriterFromURL(nullptr,fileStream.Get(),attributes.Get(),writer.GetAddressOf()),
                   "Cannot create MP4 sink writer");
             check(writer->AddStream(h264.Get(),&stream),"Cannot add H.264 video stream");
@@ -547,13 +551,14 @@ struct ScreenVideoRecorder::Impl {
         ComPtr<ID3D11VideoProcessorInputView> view;
     };
 
-    Impl(const std::string& dir,unsigned rate,bool fixed,double duration,double length)
-        : directory(dir),fps(rate),speedup(fixed),modelDuration(duration),
+    Impl(const std::string& dir,unsigned rate,std::uint32_t bitrate,bool fixed,double duration,double length)
+        : directory(dir),fps(rate),bitrateBps(bitrate),speedup(fixed),modelDuration(duration),
           targetFrames(fixed ? VideoTiming::frameCount(rate,length) : 0)
     {
         require(!speedup || (std::isfinite(modelDuration) && modelDuration>0),
                 "Video speedup requires a finite positive simulation duration");
-        appendVideoLog(directory,"New recording: "+std::to_string(fps)+" fps"+
+        appendVideoLog(directory,"New recording: "+std::to_string(fps)+" fps, bitrate "+
+            (bitrateBps ? std::to_string(bitrateBps)+" bps" : "auto")+
             (speedup ? ", fixed duration, target frames: "+std::to_string(targetFrames) : ", real time")+
             ", waiting for first screen frame");
     }
@@ -716,7 +721,7 @@ struct ScreenVideoRecorder::Impl {
         try {
             ComApartment com;
             MediaFoundation mf;
-            Encoder encoder(luid,output,fps,directory);
+            Encoder encoder(luid,output,fps,bitrateBps,directory);
             setStatus("Recording: "+encoder.filename());
             std::array<WorkerSlot,RingSize> opened;
             std::uint64_t workerGeneration=0;
@@ -795,6 +800,7 @@ struct ScreenVideoRecorder::Impl {
 
     std::string directory;
     unsigned fps;
+    const std::uint32_t bitrateBps;
     const bool speedup;
     const double modelDuration;
     const std::uint64_t targetFrames;
@@ -816,9 +822,9 @@ struct ScreenVideoRecorder::Impl {
     std::thread worker;
 };
 
-ScreenVideoRecorder::ScreenVideoRecorder(const std::string& directory,unsigned fps,
+ScreenVideoRecorder::ScreenVideoRecorder(const std::string& directory,unsigned fps,std::uint32_t bitrateBps,
                                          bool speedup,double modelDuration,double videoLength)
-    : impl(new Impl(directory,fps,speedup,modelDuration,videoLength)) {}
+    : impl(new Impl(directory,fps,bitrateBps,speedup,modelDuration,videoLength)) {}
 bool ScreenVideoRecorder::captureDue(double modelTime) const noexcept
 {
     return impl->captureDue(modelTime);

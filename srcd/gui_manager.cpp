@@ -195,7 +195,7 @@ void GuiManager::prepareVideo()
     if (!initSetting.videoEnabled || videoRecorder || videoInitFailed) return;
     try {
         videoRecorder.reset(new ScreenVideoRecorder(ShallowWaterEngine::captureOutputDirectory(),unsigned(initSetting.videoFps),
-            initSetting.videoSpeedup,initSetting.simulationTime,initSetting.videoLengthSeconds));
+            initSetting.videoBitrateBps,initSetting.videoSpeedup,initSetting.simulationTime,initSetting.videoLengthSeconds));
     } catch (const std::exception& e) {
         videoStatus = std::string("Video disabled: ") + e.what();
         videoInitFailed = true;

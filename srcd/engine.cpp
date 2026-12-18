@@ -3499,6 +3499,11 @@ void WriteCaptureJpeg(const std::string& path, UINT width, UINT height, std::vec
 }
 }
 
+std::string ShallowWaterEngine::captureOutputDirectory()
+{
+    return resultDirectory() + "/captures";
+}
+
 std::string ShallowWaterEngine::saveCaptureJpeg(ID3D11RenderTargetView* rtv, UINT width, UINT height, bool domain) const
 {
     using Microsoft::WRL::ComPtr;
@@ -3548,7 +3553,7 @@ std::string ShallowWaterEngine::saveCaptureJpeg(ID3D11RenderTargetView* rtv, UIN
         CopyCaptureBgr(static_cast<const BYTE*>(mapped.msr.pData),mapped.msr.RowPitch,
                        width,height,rgba,bgr.data());
     }
-    const std::string stem = resultDirectory() + "/captures/" +
+    const std::string stem = captureOutputDirectory() + "/" +
         (domain ? "domain_t_" : "screen_t_") + snapshotTimeTag(matrixOutputTime);
     const std::string path = reserveGroup(stem,{".jpg"})+".jpg";
     try {

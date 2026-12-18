@@ -91,6 +91,8 @@ public:
     void render(ID3D11RenderTargetView *rtv);
     // Render the complete physical grid north-up, without changing the camera.
     void renderDomain(ID3D11RenderTargetView* rtv, int mapWidth, int mapHeight, int xOffset);
+    // Shared destination for manual JPEG capture and video recording.
+    static std::string captureOutputDirectory();
     // Save a viewport-sized crop of an already rendered target as a JPEG.
     std::string saveCaptureJpeg(ID3D11RenderTargetView* rtv, UINT width, UINT height, bool domain) const;
 

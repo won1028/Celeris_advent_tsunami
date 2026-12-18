@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "video_recorder.hpp"
+#include "video_timing.hpp"
 #include <d3d10.h>
 #include <dxgi1_2.h>
 #include <mfapi.h>
@@ -35,7 +36,6 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
 constexpr unsigned RingSize = 3;
-constexpr LONGLONG TicksPerSecond = 10000000; // Media Foundation uses 100 ns units.
 
 void check(HRESULT hr, const char* operation)
 {
@@ -84,8 +84,7 @@ RECT fitRect(Size input, Size output)
 
 LONGLONG frameStamp(std::uint64_t frame, unsigned fps)
 {
-    // Calculate directly, so e.g. 30 fps does not accumulate rounding error.
-    return LONGLONG((frame/fps)*TicksPerSecond+(frame%fps)*TicksPerSecond/fps);
+    return VideoTiming::timestamp(frame,fps);
 }
 
 std::wstring widePath(const std::string& path)
@@ -404,6 +403,18 @@ public:
         pending=std::move(sample); pendingTime=time;
     }
 
+    // Fixed-duration recording writes every scheduled frame, including
+    // repeated images when one model step crosses several capture boundaries.
+    void submitFixed(ComPtr<IMFSample> sample,std::uint64_t frame)
+    {
+        require(frame==written,"Non-contiguous fixed video frame sequence");
+        const auto time=frameStamp(frame,fps);
+        check(sample->SetSampleTime(time),"Cannot timestamp video sample");
+        check(sample->SetSampleDuration(frameStamp(frame+1,fps)-time),"Cannot set video frame duration");
+        check(writer->WriteSample(stream,sample.Get()),"Hardware H.264 encoder rejected frame");
+        ++written;
+    }
+
     void finish(std::uint64_t endFrame)
     {
         if (pending) {
@@ -474,7 +485,7 @@ struct ScreenVideoRecorder::Impl {
     struct Job {
         unsigned slot;
         HANDLE handle;
-        std::uint64_t generation,frame;
+        std::uint64_t generation,frame,count;
         Size size;
         DXGI_FORMAT format;
     };
@@ -484,7 +495,18 @@ struct ScreenVideoRecorder::Impl {
         ComPtr<ID3D11VideoProcessorInputView> view;
     };
 
-    Impl(const std::string& dir,unsigned rate) : directory(dir),fps(rate) {}
+    Impl(const std::string& dir,unsigned rate,bool fixed,double duration,double length)
+        : directory(dir),fps(rate),speedup(fixed),modelDuration(duration),
+          targetFrames(fixed ? VideoTiming::frameCount(rate,length) : 0)
+    {
+        require(!speedup || (std::isfinite(modelDuration) && modelDuration>0),
+                "Video speedup requires a finite positive simulation duration");
+    }
+    bool captureDue(double modelTime) const noexcept
+    {
+        return speedup && !failed.load() &&
+            VideoTiming::dueFrames(modelTime,modelDuration,targetFrames)>endFrame.load();
+    }
     ~Impl() {
         {
             std::lock_guard<std::mutex> lock(queueMutex);
@@ -501,11 +523,20 @@ struct ScreenVideoRecorder::Impl {
 
     std::string status() const {
         std::lock_guard<std::mutex> lock(statusMutex);
+        if (speedup)
+            return message+" | encoded: "+std::to_string(encoded.load())+"/"+std::to_string(targetFrames)+
+                " | repeated: "+std::to_string(repeated.load());
         return message+" | frames skipped: "+std::to_string(skipped.load());
     }
 
     void fail(const std::string& reason) {
-        failed.store(true);
+        {
+            std::lock_guard<std::mutex> lock(queueMutex);
+            failed.store(true);
+        }
+        // Wake the lossless fixed-duration producer if the encoder failed.
+        ready.notify_all();
+        space.notify_all();
         setStatus("Video disabled: "+reason);
         OutputDebugStringA(("Celeris video: "+reason+"\n").c_str());
     }
@@ -514,7 +545,7 @@ struct ScreenVideoRecorder::Impl {
     {
         if (generation && size.width==ringSize.width && size.height==ringSize.height && format==ringFormat)
             return true;
-        // Skip resize frames until the existing ring has been consumed.
+        // Keep existing textures alive until their queued jobs are consumed.
         for (const auto& slot:slots) if (slot.busy) return false;
         std::array<Slot,RingSize> replacement;
         D3D11_TEXTURE2D_DESC desc={};
@@ -536,31 +567,62 @@ struct ScreenVideoRecorder::Impl {
     }
 
     void capture(ID3D11Device* device, ID3D11DeviceContext* context,
-                 ID3D11RenderTargetView* target, UINT width, UINT height)
+                 ID3D11RenderTargetView* target, UINT width, UINT height,double modelTime)
     {
         if (failed.load() || width<2 || height<2) return;
-        auto now=Clock::now();
-        if (!started) { start=now; started=true; }
-        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now-start).count();
-        const std::uint64_t frame=std::uint64_t(ns/1000000000)*fps+
-                                  std::uint64_t(ns%1000000000)*fps/1000000000;
-        if (attempted && frame<=lastAttempt) return;
-        if (attempted && frame>lastAttempt+1) skipped.fetch_add(frame-lastAttempt-1);
-        attempted=true; lastAttempt=frame; endFrame.store(frame+1);
+        std::uint64_t frame=0,count=1;
+        if (speedup) {
+            frame=endFrame.load();
+            const auto due=VideoTiming::dueFrames(modelTime,modelDuration,targetFrames);
+            if (due<=frame) return; // Includes paused and completed simulations.
+            count=due-frame;
+        } else {
+            const auto now=Clock::now();
+            if (!started) { start=now; started=true; }
+            const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now-start).count();
+            frame=std::uint64_t(ns/1000000000)*fps+
+                  std::uint64_t(ns%1000000000)*fps/1000000000;
+            if (attempted && frame<=lastAttempt) return;
+            if (attempted && frame>lastAttempt+1) skipped.fetch_add(frame-lastAttempt-1);
+            attempted=true; lastAttempt=frame; endFrame.store(frame+1);
+        }
 
-        std::unique_lock<std::mutex> lock(queueMutex,std::try_to_lock);
-        if (!lock.owns_lock() || stopping) { ++skipped; return; }
+        std::unique_lock<std::mutex> lock(queueMutex,std::defer_lock);
+        if (speedup) lock.lock();
+        else if (!lock.try_lock()) { ++skipped; return; }
+        if (stopping || failed.load()) return;
+
         ComPtr<ID3D11Resource> resource;
         target->GetResource(resource.GetAddressOf());
         ComPtr<ID3D11Texture2D> source;
         check(resource.As(&source),"Screen render target is not a texture");
         D3D11_TEXTURE2D_DESC sd={}; source->GetDesc(&sd);
         const Size size={std::min(width,sd.Width)&~1u,std::min(height,sd.Height)&~1u};
-        if (size.width<2 || size.height<2) { ++skipped; return; }
+        if (size.width<2 || size.height<2) { if (!speedup) ++skipped; return; }
         require(sd.SampleDesc.Count==1,"Multisampled screen recording is not supported");
         require(sd.Format==DXGI_FORMAT_R8G8B8A8_UNORM || sd.Format==DXGI_FORMAT_B8G8R8A8_UNORM,
                 "Unsupported screen recording texture format");
-        if (!allocateRing(device,size,sd.Format)) { ++skipped; return; }
+
+        if (speedup) {
+            // A complete, constant-FPS recording cannot discard frames when
+            // encoding falls behind. Wait only when the bounded GPU ring is
+            // full (or cannot yet be resized); real-time mode still skips.
+            const auto available=[&] {
+                if (stopping || failed.load()) return true;
+                const bool resize=!generation || size.width!=ringSize.width ||
+                    size.height!=ringSize.height || sd.Format!=ringFormat;
+                unsigned free=0;
+                for (const auto& slot:slots) if (!slot.busy) ++free;
+                return resize ? free==RingSize : free>0;
+            };
+            require(space.wait_for(lock,std::chrono::seconds(30),available),
+                    "Timed out waiting for a fixed-duration video buffer");
+            if (stopping || failed.load()) return;
+        }
+        if (!allocateRing(device,size,sd.Format)) {
+            if (speedup) throw std::runtime_error("Cannot allocate fixed-duration video ring");
+            ++skipped; return;
+        }
         if (!worker.joinable()) {
             const auto luid=adapterLuid(device);
             const auto output=videoSize(size.width,size.height);
@@ -570,20 +632,25 @@ struct ScreenVideoRecorder::Impl {
             const unsigned i=(nextSlot+k)%RingSize;
             auto& slot=slots[i];
             if (slot.busy) continue;
-            const HRESULT hr=slot.mutex->AcquireSync(0,0); // Never wait for a frame on the solver thread.
+            const HRESULT hr=slot.mutex->AcquireSync(0,speedup ? 1000 : 0);
             if (hr==WAIT_TIMEOUT) continue;
             require(hr==S_OK,"Cannot acquire screen ring texture");
             const D3D11_BOX box={0,0,0,size.width,size.height,1};
             context->CopySubresourceRegion(slot.texture.Get(),0,0,0,0,source.Get(),0,&box);
             context->Flush(); // Required for cross-device shared texture updates.
             check(slot.mutex->ReleaseSync(1),"Cannot publish shared screen texture");
+            queue.push_back({i,slot.handle,generation,frame,count,size,sd.Format});
             slot.busy=true;
-            queue.push_back({i,slot.handle,generation,frame,size,sd.Format});
+            if (speedup) {
+                endFrame.store(frame+count);
+                repeated.fetch_add(count-1);
+            }
             nextSlot=(i+1)%RingSize;
             lock.unlock();
             ready.notify_one();
             return;
         }
+        if (speedup) throw std::runtime_error("Cannot acquire fixed-duration video buffer");
         ++skipped;
     }
 
@@ -600,7 +667,7 @@ struct ScreenVideoRecorder::Impl {
                 Job job={};
                 {
                     std::unique_lock<std::mutex> lock(queueMutex);
-                    ready.wait(lock,[&]{return stopping || !queue.empty();});
+                    ready.wait(lock,[&]{return stopping || failed.load() || !queue.empty();});
                     if (queue.empty()) break;
                     job=queue.front(); queue.pop_front();
                 }
@@ -617,24 +684,50 @@ struct ScreenVideoRecorder::Impl {
                 }
                 const HRESULT hr=slot.mutex->AcquireSync(1,2000);
                 require(hr==S_OK,"Timed out waiting for GPU screen frame");
-                ComPtr<IMFSample> sample;
+                bool locked=true;
                 try {
                     if (!slot.view) slot.view=encoder.inputView(slot.texture.Get());
-                    sample=encoder.convert(slot.view.Get());
+                    for (std::uint64_t offset=0;offset<job.count;++offset) {
+                        auto sample=encoder.convert(slot.view.Get());
+                        if (speedup && !sample) {
+                            // The MFT may still hold all NV12 samples. Wait
+                            // on the encoder worker, with a finite timeout.
+                            const auto deadline=Clock::now()+std::chrono::seconds(30);
+                            do {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                sample=encoder.convert(slot.view.Get());
+                            } while (!sample && Clock::now()<deadline);
+                            require(bool(sample),"Timed out waiting for a fixed-duration NV12 sample");
+                        }
+                        if (offset+1==job.count) {
+                            // Conversion submitted all reads of this shared
+                            // texture. Free it before the final WriteSample.
+                            const auto released=slot.mutex->ReleaseSync(0);
+                            locked=false;
+                            check(released,"Cannot release shared video frame");
+                            {
+                                std::lock_guard<std::mutex> lock(queueMutex);
+                                slots[job.slot].busy=false;
+                            }
+                            space.notify_one();
+                        }
+                        if (sample) {
+                            if (speedup) {
+                                encoder.submitFixed(std::move(sample),job.frame+offset);
+                                encoded.store(encoder.frames());
+                            } else encoder.submit(std::move(sample),job.frame);
+                        } else ++skipped;
+                    }
                 } catch (...) {
-                    slot.mutex->ReleaseSync(0);
+                    if (locked) slot.mutex->ReleaseSync(0);
                     throw;
                 }
-                check(slot.mutex->ReleaseSync(0),"Cannot release shared video frame");
-                {
-                    std::lock_guard<std::mutex> lock(queueMutex);
-                    slots[job.slot].busy=false;
-                }
-                if (sample) encoder.submit(std::move(sample),job.frame);
-                else ++skipped;
             }
+            if (speedup)
+                require(encoder.frames()==endFrame.load(),"Incomplete fixed-duration frame sequence");
             encoder.finish(endFrame.load());
-            if (!failed.load()) setStatus("Saved: "+encoder.filename());
+            if (!failed.load())
+                setStatus((speedup && endFrame.load()<targetFrames ? "Saved partial recording: " : "Saved: ")+encoder.filename());
         } catch (const std::exception& e) {
             fail(e.what());
         } catch (...) {
@@ -644,6 +737,9 @@ struct ScreenVideoRecorder::Impl {
 
     std::string directory;
     unsigned fps;
+    const bool speedup;
+    const double modelDuration;
+    const std::uint64_t targetFrames;
     std::array<Slot,RingSize> slots;
     Size ringSize={};
     DXGI_FORMAT ringFormat=DXGI_FORMAT_UNKNOWN;
@@ -651,25 +747,30 @@ struct ScreenVideoRecorder::Impl {
     std::uint64_t generation=0,lastAttempt=0;
     Clock::time_point start;
     bool started=false,attempted=false;
-    std::atomic<std::uint64_t> skipped{0},endFrame{0};
+    std::atomic<std::uint64_t> skipped{0},endFrame{0},encoded{0},repeated{0};
     std::atomic<bool> failed{false};
     bool stopping=false;
     std::mutex queueMutex;
-    std::condition_variable ready;
+    std::condition_variable ready,space;
     std::deque<Job> queue;
     mutable std::mutex statusMutex;
     std::string message="Waiting for first screen frame";
     std::thread worker;
 };
 
-ScreenVideoRecorder::ScreenVideoRecorder(const std::string& directory,unsigned fps)
-    : impl(new Impl(directory,fps)) {}
+ScreenVideoRecorder::ScreenVideoRecorder(const std::string& directory,unsigned fps,
+                                         bool speedup,double modelDuration,double videoLength)
+    : impl(new Impl(directory,fps,speedup,modelDuration,videoLength)) {}
+bool ScreenVideoRecorder::captureDue(double modelTime) const noexcept
+{
+    return impl->captureDue(modelTime);
+}
 ScreenVideoRecorder::~ScreenVideoRecorder() = default;
 void ScreenVideoRecorder::capture(ID3D11Device* device,ID3D11DeviceContext* context,
-                                  ID3D11RenderTargetView* target,UINT width,UINT height) noexcept
+                                  ID3D11RenderTargetView* target,UINT width,UINT height,double modelTime) noexcept
 {
     try {
-        impl->capture(device,context,target,width,height);
+        impl->capture(device,context,target,width,height,modelTime);
     } catch (const std::exception& e) {
         impl->fail(e.what());
     } catch (...) {

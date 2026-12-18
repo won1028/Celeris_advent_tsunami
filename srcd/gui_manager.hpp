@@ -61,6 +61,7 @@ public:
     bool capturesMouse() const;
     bool mapCursor(POINT& pixel) const;
     void resetVideo();
+    bool videoCaptureDue(double modelTime);
     void switchPause() { paused = !paused; }
     bool getCameraReset(float&, float&, float&, float&, float&);
 private:
@@ -78,6 +79,7 @@ private:
     std::unique_ptr<ScreenVideoRecorder> videoRecorder;
     std::string videoStatus;
     bool videoInitFailed = false;
+    void prepareVideo();
     void createColorbarContext();
     void destroyColorbarContext();
     // Detached controls use a second ImGui context for the simulation overlay.

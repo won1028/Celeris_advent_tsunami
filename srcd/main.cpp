@@ -473,6 +473,10 @@ int real_main()
             engine->resetTimestep(0.001f,elapsed_time);
         }
         int timestep_count = 0;
+        // A capture can split a normal render batch. Keep the original
+        // timestep-reset cadence (including adaptive dt) across the split.
+        const bool fixedVideo = initSetting.videoEnabled && initSetting.videoSpeedup;
+        int videoBatchRemaining = 0;
         unsigned int timer_at_zero_timesteps = timer->getMsec();
 		
         
@@ -482,7 +486,7 @@ int real_main()
 
             // see if dt needs to be reset
             const int steps_between_reset = 1;
-            if (timestep_count >= steps_between_reset) {
+            if (timestep_count >= steps_between_reset && (!fixedVideo || videoBatchRemaining == 0)) {
 				
                 unsigned int timer_now = timer->getMsec();
                 float dt = float(timer_now - timer_at_zero_timesteps) / (1000.0f * steps_between_reset);
@@ -523,9 +527,13 @@ int real_main()
 				if (!gui_manager.isPause()){
 					// do timestep
 					const int timesteps_per_frame = GetIntSetting("timesteps_per_frame");
-					for (int i = 0; i < timesteps_per_frame; ++i) {
+                    if (fixedVideo && videoBatchRemaining == 0)
+                        videoBatchRemaining = timesteps_per_frame;
+                    const int stepsThisFrame = fixedVideo ? videoBatchRemaining : timesteps_per_frame;
+					for (int i = 0; i < stepsThisFrame; ++i) {
 						engine->timestep();
 						++timestep_count;
+                        if (fixedVideo) --videoBatchRemaining;
 
 						if (initSetting.simulationTime >= 0.0f &&
 							engine->getTotalTime() >= initSetting.simulationTime) {
@@ -535,6 +543,10 @@ int real_main()
 							g_quit = true;
 							break;
 						}
+                        // Fixed-duration video captures the first model step
+                        // reaching each physical-time boundary. Do not change
+                        // the solver timestep; only shorten this render batch.
+                        if (fixedVideo && gui_manager.videoCaptureDue(engine->getTotalTime())) break;
 					}
 				}
 				engine->afterTimestep();

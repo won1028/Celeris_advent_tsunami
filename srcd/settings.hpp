@@ -452,6 +452,8 @@ struct InitSetting {
     bool fullDomainHuHv = false, rangeHuHv = false;
     bool videoEnabled = false;
     int videoFps = 30;
+    bool videoSpeedup = false;
+    double videoLengthSeconds = 60;
     int fullDomainStep = 100, rangeLogStep = 100;
     std::string sharedTimePrefix;
     std::string gaugeOutput, fullDomainOutput;

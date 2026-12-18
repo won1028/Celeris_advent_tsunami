@@ -190,6 +190,28 @@ void GuiManager::resetVideo()
     videoInitFailed = false;
 }
 
+void GuiManager::prepareVideo()
+{
+    if (!initSetting.videoEnabled || videoRecorder || videoInitFailed) return;
+    try {
+        videoRecorder.reset(new ScreenVideoRecorder(initSetting.logPath,unsigned(initSetting.videoFps),
+            initSetting.videoSpeedup,initSetting.simulationTime,initSetting.videoLengthSeconds));
+    } catch (const std::exception& e) {
+        videoStatus = std::string("Video disabled: ") + e.what();
+        videoInitFailed = true;
+    } catch (...) {
+        videoStatus = "Video disabled: cannot initialize recorder";
+        videoInitFailed = true;
+    }
+}
+
+bool GuiManager::videoCaptureDue(double modelTime)
+{
+    if (!initSetting.videoEnabled || !initSetting.videoSpeedup) return false;
+    prepareVideo();
+    return videoRecorder && videoRecorder->captureDue(modelTime);
+}
+
 void GuiManager::changePanelHost()
 {
     switchHost = false;
@@ -1039,20 +1061,10 @@ void GuiManager::draw(ID3D11RenderTargetView* target, ShallowWaterEngine& engine
         }
     }
     context->OMSetRenderTargets(0, nullptr, nullptr);
-    if (initSetting.videoEnabled && !videoInitFailed) {
-        if (!videoRecorder) {
-            try {
-                videoRecorder.reset(new ScreenVideoRecorder(initSetting.logPath,unsigned(initSetting.videoFps)));
-            } catch (const std::exception& e) {
-                videoStatus = std::string("Video disabled: ") + e.what();
-                videoInitFailed = true;
-            } catch (...) {
-                videoStatus = "Video disabled: cannot initialize recorder";
-                videoInitFailed = true;
-            }
-        }
+    if (initSetting.videoEnabled) {
+        prepareVideo();
         if (videoRecorder)
-            videoRecorder->capture(device,context,target,UINT(mapWidth),UINT(std::max(0L,client.bottom)));
+            videoRecorder->capture(device,context,target,UINT(mapWidth),UINT(std::max(0L,client.bottom)),simulationTime);
     }
     // Capture after GUI composition, before Present; the Screen image therefore
     // matches the actual map viewport and colorbar without capturing the controls.

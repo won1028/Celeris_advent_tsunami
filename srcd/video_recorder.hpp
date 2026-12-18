@@ -7,7 +7,9 @@
 // map viewport to a shared GPU ring; a separate device/worker encodes it.
 class ScreenVideoRecorder {
 public:
-    ScreenVideoRecorder(const std::string& directory, unsigned fps);
+    ScreenVideoRecorder(const std::string& directory, unsigned fps,
+                        bool speedup, double modelDuration, double videoLength);
+    bool captureDue(double modelTime) const noexcept;
     ~ScreenVideoRecorder();
     ScreenVideoRecorder(const ScreenVideoRecorder&) = delete;
     ScreenVideoRecorder& operator=(const ScreenVideoRecorder&) = delete;
@@ -15,7 +17,7 @@ public:
     // Call only from the existing render thread after GUI composition and
     // before Present. Failures disable recording, not the simulation.
     void capture(ID3D11Device* device, ID3D11DeviceContext* context,
-                 ID3D11RenderTargetView* target, UINT width, UINT height) noexcept;
+                 ID3D11RenderTargetView* target, UINT width, UINT height, double modelTime) noexcept;
     std::string status() const;
 private:
     struct Impl;

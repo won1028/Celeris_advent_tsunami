@@ -1,5 +1,6 @@
 #include "toml_case.hpp"
 #include "settings.hpp"
+#include "video_timing.hpp"
 #include <limits>
 #include <cmath>
 #include <map>
@@ -330,6 +331,13 @@ void readTomlCase(const std::string& file, InitSetting& s) {
     const bool loggingEnabled = c.value("output.enabled", true);
     s.videoEnabled = c.value("output.video.enabled", false) && loggingEnabled;
     s.videoFps = c.integer("output.video.fps", 30, 1, 120);
+    s.videoSpeedup = c.value("output.video.speedup", false);
+    s.videoLengthSeconds = c.number("output.video.vid_length_s", 60);
+    require(s.videoLengthSeconds > 0, "output.video.vid_length_s must be positive");
+    if (s.videoEnabled && s.videoSpeedup) {
+        require(s.simulationTime > 0, "Video speedup requires a finite positive model.simulation_time_s");
+        VideoTiming::frameCount(unsigned(s.videoFps),s.videoLengthSeconds);
+    }
     s.doLog=c.value(gauge+"enabled",false);
     s.logStep=c.integer(gauge+"log_step",100,1,2147483647);
     auto directory = c.str("output.directory", "output");

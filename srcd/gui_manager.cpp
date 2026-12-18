@@ -194,7 +194,7 @@ void GuiManager::prepareVideo()
 {
     if (!initSetting.videoEnabled || videoRecorder || videoInitFailed) return;
     try {
-        videoRecorder.reset(new ScreenVideoRecorder(initSetting.logPath,unsigned(initSetting.videoFps),
+        videoRecorder.reset(new ScreenVideoRecorder(initSetting.logPath+"/captures",unsigned(initSetting.videoFps),
             initSetting.videoSpeedup,initSetting.simulationTime,initSetting.videoLengthSeconds));
     } catch (const std::exception& e) {
         videoStatus = std::string("Video disabled: ") + e.what();
@@ -1008,7 +1008,7 @@ void GuiManager::draw(ID3D11RenderTargetView* target, ShallowWaterEngine& engine
         if (ImGui::BeginTabItem("Capture")) {
             if (ImGui::Button("Domain Capture")) capture = CaptureRequest::Domain;
             if (ImGui::Button("Screen Capture")) capture = CaptureRequest::Screen;
-            ImGui::TextWrapped("JPEG files are saved in the output captures folder.");
+            ImGui::TextWrapped("JPEG and video files are saved in the output captures folder.");
             if (initSetting.videoEnabled) {
                 const auto status = videoRecorder ? videoRecorder->status() :
                     (videoStatus.empty() ? "Waiting for video recording" : videoStatus);

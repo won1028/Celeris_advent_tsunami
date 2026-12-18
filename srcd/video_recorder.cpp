@@ -17,6 +17,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <fstream>
+#include <iomanip>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -94,10 +96,19 @@ std::wstring widePath(const std::string& path)
     std::wstring name(size_t(count),L'\0');
     require(MultiByteToWideChar(CP_ACP,0,path.c_str(),-1,&name[0],count)!=0,
             "Cannot convert video output path");
-    return name;
+    name.resize(size_t(count-1));
+    // Media Foundation accepts absolute local file paths. Normalize the
+    // project's mixed path separators before opening its byte stream.
+    const DWORD needed=GetFullPathNameW(name.c_str(),0,nullptr,nullptr);
+    require(needed>0,"Cannot resolve video output path");
+    std::wstring absolute(size_t(needed),L'\0');
+    const DWORD length=GetFullPathNameW(name.c_str(),needed,&absolute[0],nullptr);
+    require(length>0 && length<needed,"Cannot resolve video output path");
+    absolute.resize(length);
+    return absolute;
 }
 
-// Reserve without overwriting another run. Existing results remain intact.
+// Create only the configured capture directory and its missing parents.
 void ensureDirectory(const std::string& directory)
 {
     if (directory.empty()) return;
@@ -114,16 +125,38 @@ void ensureDirectory(const std::string& directory)
                 "Cannot create video output directory");
     }
 }
-std::string reserveVideo(const std::string& directory)
+// Persist errors after the simulation window (and its Capture tab) closes.
+// This log is best-effort and must never prevent a simulation or recording.
+void appendVideoLog(const std::string& directory,const std::string& message) noexcept
+{
+    try {
+        ensureDirectory(directory);
+        std::ofstream log(directory+"/video_status.log",std::ios::app);
+        SYSTEMTIME now={};
+        GetLocalTime(&now);
+        log<<std::setfill('0')<<std::setw(4)<<now.wYear<<'-'
+           <<std::setw(2)<<now.wMonth<<'-'<<std::setw(2)<<now.wDay<<' '
+           <<std::setw(2)<<now.wHour<<':'<<std::setw(2)<<now.wMinute<<':'
+           <<std::setw(2)<<now.wSecond<<"  "<<message<<'\n';
+    } catch (...) {}
+}
+
+// Create a writable Media Foundation stream directly, without reopening an
+// empty Win32 placeholder. Atomically reserve each name and never overwrite
+// an earlier recording.
+std::string reserveVideo(const std::string& directory,ComPtr<IMFByteStream>& stream)
 {
     ensureDirectory(directory);
     for (unsigned i=0;;++i) {
-        const std::string path=directory+"/screen"+(i ? "("+std::to_string(i)+")" : "")+".mp4";
-        HANDLE h=CreateFileA(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if (h!=INVALID_HANDLE_VALUE) { CloseHandle(h); return path; }
-        const DWORD error=GetLastError();
-        if (error!=ERROR_FILE_EXISTS && error!=ERROR_ALREADY_EXISTS)
-            throw std::runtime_error("Cannot create video file: "+path);
+        const std::string path=directory+"/video"+(i ? "("+std::to_string(i)+")" : "")+".mp4";
+        if (GetFileAttributesA(path.c_str())!=INVALID_FILE_ATTRIBUTES) continue;
+        const auto name=widePath(path);
+        const HRESULT hr=MFCreateFile(MF_ACCESSMODE_READWRITE,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,
+                                      name.c_str(),stream.ReleaseAndGetAddressOf());
+        if (SUCCEEDED(hr)) return path;
+        if (hr==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) || hr==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+            continue;
+        check(hr,("Cannot create video file: "+path).c_str());
     }
 }
 
@@ -230,6 +263,7 @@ public:
         : output(size),fps(rate)
     {
         const auto hardware=hardwareH264(luid);
+        appendVideoLog(directory,"Found "+std::to_string(hardware.size())+" hardware H.264 encoder(s) on the rendering adapter");
         auto adapter=findAdapter(luid);
         D3D_FEATURE_LEVEL feature={};
         check(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,
@@ -250,7 +284,12 @@ public:
         check(MFCreateAttributes(attributes.GetAddressOf(),4),"Cannot create sink writer attributes");
         check(attributes->SetUnknown(MF_SINK_WRITER_D3D_MANAGER,manager.Get()),"Cannot attach video device");
         check(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE),"Cannot enable hardware encoders");
-        check(attributes->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS,TRUE),"Cannot disable implicit format converters");
+        // MF_READWRITE_DISABLE_CONVERTERS must NOT be set together with
+        // MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS (E_INVALIDARG). Only verify
+        // the selected encoder after negotiation; do not forbid this WMF
+        // pipeline setting. The application still supplies GPU NV12 frames.
+        check(attributes->SetGUID(MF_TRANSCODE_CONTAINERTYPE,MFTranscodeContainerType_MPEG4),
+              "Cannot select the MP4 container");
         // Keep SinkWriter's throttling on this worker, never on the solver.
 
         ComPtr<IMFMediaType> h264, nv12;
@@ -273,16 +312,19 @@ public:
         check(allocation->SetUINT32(MF_SA_D3D11_BINDFLAGS,D3D11_BIND_RENDER_TARGET),"Cannot set GPU sample bind flags");
         check(allocator->InitializeSampleAllocatorEx(6,12,allocation.Get(),nv12.Get()),"Cannot allocate NV12 GPU samples");
 
-        path=reserveVideo(directory);
+        path=reserveVideo(directory,fileStream);
         try {
-            check(MFCreateSinkWriterFromURL(widePath(path).c_str(),nullptr,attributes.Get(),writer.GetAddressOf()),
+            appendVideoLog(directory,"Opening MP4: "+path+" ("+std::to_string(output.width)+"x"+
+                std::to_string(output.height)+", "+std::to_string(fps)+" fps)");
+            check(MFCreateSinkWriterFromURL(nullptr,fileStream.Get(),attributes.Get(),writer.GetAddressOf()),
                   "Cannot create MP4 sink writer");
             check(writer->AddStream(h264.Get(),&stream),"Cannot add H.264 video stream");
             check(writer->SetInputMediaType(stream,nv12.Get(),nullptr),"Hardware H.264 encoder rejected NV12");
             check(writer->BeginWriting(),"Cannot start hardware H.264 encoding");
             confirmHardwareEncoder(writer.Get(),stream,hardware);
+            appendVideoLog(directory,"Hardware encoder verified; MP4 sink writer started");
         } catch (...) {
-            writer.Reset();
+            closeFile();
             DeleteFileA(path.c_str());
             throw;
         }
@@ -294,7 +336,7 @@ public:
         // a playable partial video; remove empty/incomplete files instead.
         if (writer) {
             const HRESULT hr=writer->Finalize();
-            writer.Reset();
+            closeFile();
             if (FAILED(hr) || !written) DeleteFileA(path.c_str());
         }
     }
@@ -422,7 +464,7 @@ public:
             writePending(std::max(frameStamp(1,fps),end-pendingTime));
         }
         const HRESULT hr=writer->Finalize();
-        writer.Reset();
+        closeFile();
         if (FAILED(hr) || !written) DeleteFileA(path.c_str());
         check(hr,"Cannot finalize MP4 file");
         require(written>0,"No video frames were encoded");
@@ -431,6 +473,15 @@ public:
     unsigned long long frames() const { return written; }
 
 private:
+    void closeFile() noexcept
+    {
+        writer.Reset();
+        if (fileStream) {
+            fileStream->Close();
+            fileStream.Reset();
+        }
+    }
+
     void mediaType(IMFMediaType* type,const GUID& subtype)
     {
         check(type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video),"Cannot set video major type");
@@ -462,6 +513,7 @@ private:
     ComPtr<ID3D11VideoProcessor> processor;
     ComPtr<IMFDXGIDeviceManager> manager;
     ComPtr<IMFVideoSampleAllocatorEx> allocator;
+    ComPtr<IMFByteStream> fileStream;
     ComPtr<IMFSinkWriter> writer;
     ComPtr<IMFSample> pending;
     DWORD stream=0;
@@ -501,6 +553,9 @@ struct ScreenVideoRecorder::Impl {
     {
         require(!speedup || (std::isfinite(modelDuration) && modelDuration>0),
                 "Video speedup requires a finite positive simulation duration");
+        appendVideoLog(directory,"New recording: "+std::to_string(fps)+" fps"+
+            (speedup ? ", fixed duration, target frames: "+std::to_string(targetFrames) : ", real time")+
+            ", waiting for first screen frame");
     }
     bool captureDue(double modelTime) const noexcept
     {
@@ -514,11 +569,13 @@ struct ScreenVideoRecorder::Impl {
         }
         ready.notify_one();
         if (worker.joinable()) worker.join(); // Only at reset or shutdown.
+        else if (!failed.load()) appendVideoLog(directory,"No screen frames captured before recording stopped");
     }
 
     void setStatus(const std::string& text) {
         std::lock_guard<std::mutex> lock(statusMutex);
         message=text;
+        appendVideoLog(directory,text);
     }
 
     std::string status() const {
@@ -727,7 +784,8 @@ struct ScreenVideoRecorder::Impl {
                 require(encoder.frames()==endFrame.load(),"Incomplete fixed-duration frame sequence");
             encoder.finish(endFrame.load());
             if (!failed.load())
-                setStatus((speedup && endFrame.load()<targetFrames ? "Saved partial recording: " : "Saved: ")+encoder.filename());
+                setStatus((speedup && endFrame.load()<targetFrames ? "Saved partial recording: " : "Saved: ")+
+                          encoder.filename()+" ("+std::to_string(encoder.frames())+" encoded frames)");
         } catch (const std::exception& e) {
             fail(e.what());
         } catch (...) {

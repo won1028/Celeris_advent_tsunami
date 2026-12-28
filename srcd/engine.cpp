@@ -2015,7 +2015,7 @@ void ShallowWaterEngine::timestep()
     }
 
     // Pass 2
-    // read: h, u, v
+    // read: h, u, v, current State, bottom
     // write: xflux, yflux, gravitational fluxes
 
 	// xflux and yflux are used as scratch texture elsewhere. Here we reset them to (0,0,0,0). Note that D1x[0] and D1y[0] are never used in this code, so they are all (0,0,0,0).
@@ -2044,10 +2044,17 @@ void ShallowWaterEngine::timestep()
     context->PSSetShaderResources(1, 1, &u_tex);
     context->PSSetShaderResources(2, 1, &v_tex);
     context->PSSetShaderResources(18, 1, &metric_tex); // jewon
+    // Existing State/Bottom resources at the Pass 2-only t19/t20 aliases.
+    ID3D11ShaderResourceView* p2_wetdry_inputs[] = {old_state_tex, bottom_tex};
+    context->PSSetShaderResources(19, 2, p2_wetdry_inputs);
 
     context->PSSetShader(m_psSimPixelShader[1].get(), 0, 0);
 
     context->Draw(6, 0);
+
+    // Do not retain the aliases into subsequent passes or State-slot swaps.
+    ID3D11ShaderResourceView* p2_wetdry_nulls[] = {nullptr, nullptr};
+    context->PSSetShaderResources(19, 2, p2_wetdry_nulls);
 
 	// Pass 2A
 	// read: w, B, xflux, yflux, dxdynew(hx,hy,dx,dy)

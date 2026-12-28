@@ -242,6 +242,11 @@ Texture2D<float4> txH : register( t0 );
 Texture2D<float4> txU : register( t1 );
 Texture2D<float4> txV : register( t2 );
 
+// Pass 2 aliases of the existing State and Bottom SRVs. The usual t0/t1
+// registers are occupied by H and U in this pass; no new textures are allocated.
+Texture2D<float4> txPass2State  : register( t19 );
+Texture2D<float3> txPass2Bottom : register( t20 );
+
 // .r = 1 (w-flux)
 // .g = 2 (hu-flux)
 // .b = 3 (hv-flux)
@@ -811,11 +816,33 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	return output;
 }
 
+// Control only the depth-jump diffusion in the continuity equation.
+// Each state is (cell-average w, wet/dry mask). Positive flux transfers water
+// from the minus cell to the plus cell (east/north); negative flux does the
+// reverse. Use the common face bed, not the dry cell's center elevation:
+// inundation may reach the face before the dry cell center becomes wet.
+float ControlWetDryMassDiffusion(float diffusion, float2 stateMinus, float2 statePlus, float faceBottom)
+{
+    const bool minusDry = stateMinus.y == (float)MASK_DRY;
+    const bool plusDry = statePlus.y == (float)MASK_DRY;
+
+    if (!minusDry && !plusDry)
+        return diffusion;
+
+    // Never let the numerical diffusion drain a cell classified as dry.
+    // Wet-to-dry diffusion is allowed only when the donor can reach the face.
+    const float2 donor = diffusion > 0.0f ? stateMinus : statePlus;
+    return (donor.y != (float)MASK_DRY && donor.x > faceBottom)
+        ? diffusion : 0.0f;
+}
+
 // Pass 2 -- Calculate fluxes
 //
 // t0: txH
 // t1: txU
 // t2: txV
+// t19: txPass2State (w, hu, hv, mask)
+// t20: txPass2Bottom (B_north, B_east, B_center)
 //
 // Output: txXFlux, txYFlux, gravitational fluxes
 //
@@ -928,6 +955,36 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		hS_north * (half_g * hS_north),
 		h_here.r * (half_g * h_here.r),
 		hS_north * vS_north - h_here.r * v_here.r);
+
+    // The same stored face flux is consumed by both adjacent cells in Pass 3.
+    // Skip new reads for zero diffusion and skip neighbor/bed reads when the
+    // current mask guarantees that all four cardinal neighbors are wet.
+    [branch]
+    if (output.xfluxG.r != 0.0f || output.yfluxG.r != 0.0f)
+    {
+        const float2 stateHere = txPass2State.Load(idx).ra;
+        [branch]
+        if (stateHere.y != (float)MASK_WET)
+        {
+            const float2 faceBottom = txPass2Bottom.Load(idx).rg;
+
+            [branch]
+            if (output.xfluxG.r != 0.0f)
+            {
+                const float2 stateEast = txPass2State.Load(idx + int3(1, 0, 0)).ra;
+                output.xfluxG.r = ControlWetDryMassDiffusion(
+                    output.xfluxG.r, stateHere, stateEast, faceBottom.g);
+            }
+
+            [branch]
+            if (output.yfluxG.r != 0.0f)
+            {
+                const float2 stateNorth = txPass2State.Load(idx + int3(0, 1, 0)).ra;
+                output.yfluxG.r = ControlWetDryMassDiffusion(
+                    output.yfluxG.r, stateHere, stateNorth, faceBottom.r);
+            }
+        }
+    }
 
     return output;
 }

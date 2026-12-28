@@ -195,11 +195,11 @@ float4 LoadMetric(int row)
 // .r = w_bar
 // .g = hu_bar
 // .b = hv_bar
-// .a = Fr/mask: -2 dry, -1 wet interior, >=0 wet-side front Froude
+// .a = wet/dry mask: -1 fully wet, 0 wet-side front, 1 dry (stored as FP32)
 Texture2D<float4> txState : register( t0 );
-static const float STATE_FR_DRY = -2.0f;
-static const float STATE_FR_WET = -1.0f;
-static const float STATE_FR_EPS = 1.0e-6f;
+static const int MASK_WET   = -1;
+static const int MASK_FRONT =  0;
+static const int MASK_DRY   =  1;
 Texture2D<float4> txDXDYnew : register(t13); // SOON
 Texture2D<float4> txLocalTime : register(t16); // SOON
 // RG32F peak history: (eta_max, h_max)
@@ -300,13 +300,13 @@ struct PASS_2A_OUTPUT {
 };
 
 struct PASS_3_OUTPUT {
-    float4 newState : SV_TARGET0;   // {w, hu, hv, Fr/mask (refreshed after boundaries)}
+    float4 newState : SV_TARGET0;   // {w, hu, hv, wet/dry mask (refreshed after boundaries)}
     float4 dU_by_dt : SV_TARGET1;   // {dU1/dt, dU2/dt, dU3/dt, unused} U1 is w, U2 and U3 are used to get hu and hv.
 	float4 F_G_star : SV_TARGET2;
 };
 
 struct ADD_SOLITARY_OUTPUT {
-    float4 newState : SV_TARGET0;   // {w, hu, hv, Fr/mask (refreshed after the edit)}
+    float4 newState : SV_TARGET0;   // {w, hu, hv, wet/dry mask (refreshed after the edit)}
 };
 
 VS_OUTPUT SimVertexShader(VS_INPUT input)
@@ -577,7 +577,7 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
     const int3 idx = int3(input.tex_idx.x, input.tex_idx.y, 0);
 
-    // in = {w, hu, hv, Fr/mask} (cell average); alpha is diagnostic only
+    // in = {w, hu, hv, wet/dry mask} (cell average); alpha is diagnostic only
 	const float4 in_here = txState.Load(idx);
 	const float4 in_south = txState.Load(idx + int3(0, -1, 0));
 	const float4 in_north = txState.Load(idx + int3(0, 1, 0));
@@ -1148,11 +1148,11 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 	const float B_min = min(min(min(B_here.r, B_here.g), BX_west), BY_south);
 
-	const float4 in_state_here = txState.Load(idx);   // w, hu, hv, Fr/mask
-	const float4 in_state_right = txState.Load(idx + int3(+1, 0, 0));   // w, hu, hv, Fr/mask
-	const float4 in_state_left = txState.Load(idx + int3(-1, 0, 0));   // w, hu, hv, Fr/mask
-	const float4 in_state_up = txState.Load(idx + int3(0, +1, 0));   // w, hu, hv, Fr/mask
-	const float4 in_state_down = txState.Load(idx + int3(0, -1, 0));   // w, hu, hv, Fr/mask
+	const float4 in_state_here = txState.Load(idx);   // w, hu, hv, wet/dry mask
+	const float4 in_state_right = txState.Load(idx + int3(+1, 0, 0));   // w, hu, hv, wet/dry mask
+	const float4 in_state_left = txState.Load(idx + int3(-1, 0, 0));   // w, hu, hv, wet/dry mask
+	const float4 in_state_up = txState.Load(idx + int3(0, +1, 0));   // w, hu, hv, wet/dry mask
+	const float4 in_state_down = txState.Load(idx + int3(0, -1, 0));   // w, hu, hv, wet/dry mask
 	const float4 in_state_up_left = txState.Load(idx + int3(-1, +1, 0));
 	const float4 in_state_up_right = txState.Load(idx + int3(+1, +1, 0));
 	const float4 in_state_down_left = txState.Load(idx + int3(-1, -1, 0));
@@ -1491,7 +1491,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	PASS_3_OUTPUT output = (PASS_3_OUTPUT)0;
 	float4 result1;
 	// Alpha is rebuilt from the new state and its neighbors after boundaries.
-	result1 = float4(wOut, huOut, hvOut, STATE_FR_WET);
+	result1 = float4(wOut, huOut, hvOut, (float)MASK_WET);
 	output.newState = result1;
 	float4 result2 = float4(d_by_dt.r, d_by_dt.g, d_by_dt.b, 0.0f);
 	output.dU_by_dt = result2;
@@ -1504,8 +1504,8 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 
 // Final-state alpha is independent of the numerical wet/dry scheme.
-// A dry cell has h <= 0; a wet cell is at the front if at least one of its
-// four edge-sharing neighbors is dry. The outer ghost edge uses clamped
+// A dry cell (h <= 0) is 1; a wet cell is 0 if at least one of its
+// four edge-sharing neighbors is dry, otherwise -1. The outer ghost edge uses clamped
 // coordinates, not an out-of-bounds Load (which would look falsely dry).
 float StateDepth(int2 cell)
 {
@@ -1513,9 +1513,9 @@ float StateDepth(int2 cell)
     return txState.Load(idx).r - txBottom.Load(idx).b;
 }
 
-float StateFrValue(int3 idx, float4 state, float h)
+int StateWetDryValue(int3 idx, float h)
 {
-    float result = STATE_FR_DRY;
+    int result = MASK_DRY;
 
     [branch]
     if (h > 0.0f)
@@ -1529,28 +1529,17 @@ float StateFrValue(int3 idx, float4 state, float h)
         const float h_s = StateDepth(max(cell - int2(0, 1), lo));
         const float h_n = StateDepth(min(cell + int2(0, 1), hi));
 
-        const float h_min = min(min(h_w, h_e), min(h_s, h_n));
-
-        [branch]
-        if (h_min > 0.0f)
-        {
-            result = STATE_FR_WET;
-        }
-        else
-        {
-            const float Fr_Epsilon = max(h, STATE_FR_EPS);
-
-            result = length(state.gb)
-                   / (Fr_Epsilon * sqrt(g * Fr_Epsilon));
-        }
+        const bool allWet = h_w > 0.0f && h_e > 0.0f &&
+                            h_s > 0.0f && h_n > 0.0f;
+        result = allWet ? MASK_WET : MASK_FRONT;
     }
 
     return result;
 }
 
-float4 StateWithFrMask(int3 idx, float4 state, float h)
+float4 StateWithWetDryMask(int3 idx, float4 state, float h)
 {
-    return float4(state.rgb, StateFrValue(idx, state, h));
+    return float4(state.rgb, (float)StateWetDryValue(idx, h));
 }
 
 float4 PeakFullscreen(uint id : SV_VertexID) : SV_Position
@@ -1559,12 +1548,12 @@ float4 PeakFullscreen(uint id : SV_VertexID) : SV_Position
 }
 
 // Used when the state changes but peak history must not be advanced.
-float4 StateFrMask(float4 pos : SV_Position) : SV_Target
+float4 StateWetDryMask(float4 pos : SV_Position) : SV_Target
 {
     const int3 idx = int3(int2(pos.xy), 0);
     const float4 state = txState.Load(idx);
     const float h = state.r - txBottom.Load(idx).b;
-    return StateWithFrMask(idx, state, h);
+    return StateWithWetDryMask(idx, state, h);
 }
 
 // A completed time step updates peak history and State alpha together.
@@ -1588,7 +1577,7 @@ PEAK_STATE_OUTPUT PeakUpdate(float4 pos : SV_Position)
     if (eta > output.peak.r)
         output.peak.r = eta;
     output.peak.g = max(output.peak.g, h);
-    output.state = StateWithFrMask(idx, state, h);
+    output.state = StateWithWetDryMask(idx, state, h);
     return output;
 }
 
@@ -1606,7 +1595,7 @@ PEAK_STATE_OUTPUT PeakUpdateMovingBottom(float4 pos : SV_Position)
     if (h > 0.0f && eta > output.peak.r)
         output.peak.r = eta;
     output.peak.g = max(output.peak.g, h);
-    output.state = StateWithFrMask(idx, state, h);
+    output.state = StateWithWetDryMask(idx, state, h);
     return output;
 }
 
@@ -1618,7 +1607,7 @@ PEAK_STATE_OUTPUT PeakResetDepth(float4 pos : SV_Position)
     const float h = max(0.0f, state.r - txBottom.Load(idx).b);
     PEAK_STATE_OUTPUT output;
     output.peak = float2(txPeak.Load(idx).r, h);
-    output.state = StateWithFrMask(idx, state, h);
+    output.state = StateWithWetDryMask(idx, state, h);
     return output;
 }
 
@@ -1867,11 +1856,11 @@ float4 SpongeCoef(int3 idx, int2 dir, int BoundaryWidth, float seaLevel)
     const float w_out = gamma * (new_state.r - seaLevel) + seaLevel;
     const float h_out = w_out - B_here;
     if (h_out < MIN_DEPTH)
-        return float4(B_here, 0.0f, 0.0f, 0.0f);
+        return float4(B_here, 0.0f, 0.0f, (float)MASK_DRY);
 
-    // Fr/mask is metadata, not a conserved quantity subject to damping.
+    // wet/dry mask is metadata, not a conserved quantity subject to damping.
     // It is recalculated after all boundary passes.
-    return float4(w_out, gamma * new_state.g, gamma * new_state.b, STATE_FR_WET);
+    return float4(w_out, gamma * new_state.g, gamma * new_state.b, (float)MASK_WET);
 }
 
 float4 WestBoundarySponge(VS_OUTPUT input) : SV_TARGET

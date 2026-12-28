@@ -108,6 +108,10 @@
 
 namespace {
 
+    // State alpha is RGBA32F storage, but the wet/dry classifications are integers.
+    // Keep these values equal to MASK_WET, MASK_FRONT and MASK_DRY in compute.hlsl.
+    enum class WetDryMask : int { Wet = -1, Front = 0, Dry = 1 };
+
     const float PI = 4.0f * std::atan(1.0f);
 	const float BCOEF=1/15.0f;
 
@@ -1643,7 +1647,7 @@ void ShallowWaterEngine::swapStateWithFluxScratch(int stateIndex)
 
 // Intermediate corrector states and interactive wave additions do not
 // advance peak history, but still need a mask from the updated state.
-void ShallowWaterEngine::refreshStateFrMask(int stateIndex)
+void ShallowWaterEngine::refreshStateWetDryMask(int stateIndex)
 {
     const int nx=GetIntSetting("mesh_size_x"),ny=GetIntSetting("mesh_size_y");
     context->ClearState();
@@ -1651,7 +1655,7 @@ void ShallowWaterEngine::refreshStateFrMask(int stateIndex)
     context->PSSetShaderResources(0,2,inputs);
     ID3D11Buffer* cst=m_psSimConstantBuffer.get();
     context->PSSetConstantBuffers(0,1,&cst);
-    drawFullscreenPass(context,nx+4,ny+4,peakVertex.get(),stateFrMaskPixel.get(),
+    drawFullscreenPass(context,nx+4,ny+4,peakVertex.get(),stateWetDryMaskPixel.get(),
                   m_psSimRenderTargetView[TEX_XFLUX].get());
     context->ClearState();
     swapStateWithFluxScratch(stateIndex);
@@ -2629,7 +2633,7 @@ void ShallowWaterEngine::timestep()
     else {
         // No peak accumulation until the time step is complete. Refresh the
         // intermediate state for the next predictor/corrector evaluation.
-        refreshStateFrMask(otherStateSlot(sim_idx));
+        refreshStateWetDryMask(otherStateSlot(sim_idx));
     }
 	// Swap buffers.
 	sim_idx = otherStateSlot(sim_idx);
@@ -3336,7 +3340,7 @@ void ShallowWaterEngine::addSolitaryWave(){
     context->PSSetShaderResources(1, 1, &bottom_tex);
 
     context->Draw(6, 0);
-    refreshStateFrMask(sim_idx);
+    refreshStateWetDryMask(sim_idx);
 }
 
 void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
@@ -3367,7 +3371,7 @@ void ShallowWaterEngine::renderScene(ID3D11RenderTargetView* render_target_view,
     context->ClearState();
 
     ID3D11ShaderResourceView * heightfield_tex = m_psTerrainTextureView.get();
-    ID3D11ShaderResourceView * water_tex = m_psSimTextureView[sim_idx].get();   // {w, hu, hv, Fr/mask}
+    ID3D11ShaderResourceView * water_tex = m_psSimTextureView[sim_idx].get();   // {w, hu, hv, wet/dry mask}
     ID3D11ShaderResourceView * skybox_tex = m_psSkyboxView.get();
     ID3D11ShaderResourceView * grass_tex = m_psGrassTextureView.get();
 	ID3D11ShaderResourceView * peak_tex = m_psSimTextureView[peak_index].get();
@@ -3665,7 +3669,7 @@ void ShallowWaterEngine::createShadersAndInputLayout()
         initSetting.okada_enabled && initSetting.okadaBottomDeform ?
             "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel);
     CreatePixelShader(device, compute_hlsl.c_str(), "PeakResetDepth", peakResetDepthPixel);
-    CreatePixelShader(device, compute_hlsl.c_str(), "StateFrMask", stateFrMaskPixel);
+    CreatePixelShader(device, compute_hlsl.c_str(), "StateWetDryMask", stateWetDryMaskPixel);
 
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
 	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader);
@@ -4452,7 +4456,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			*p++ = w;  // w
 			*p++ = hu;  // hu
 			*p++ = hv;  // hv
-            *p++ = -1.0f; // Fr/mask, initialized after sources and ghost cells
+            *p++ = static_cast<float>(WetDryMask::Wet); // mask initialized after sources and ghost cells
 		}
 	}
     // Apply the sum once before extending the physical cells into ghost layers.
@@ -4497,8 +4501,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 
     // State alpha uses the same depth/front definition as the GPU shader.
     // Compute it only after all t=0 sources and ghost cells are in place.
-    progress.next("Initializing State Froude / wet-dry mask (CPU)...");
-    const float gravity = GetSetting("gravity");
+    progress.next("Initializing State wet-dry mask (CPU)...");
     const auto depthAt = [&](int i, int j) {
         const size_t cell = size_t(j)*(nx+4)+i;
         return ic[4*cell] - g_bottom[cell].BA;
@@ -4506,18 +4509,16 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     for (int j=0; j<ny+4; ++j) for (int i=0; i<nx+4; ++i) {
         const size_t cell = size_t(j)*(nx+4)+i;
         const float h = depthAt(i,j);
-        float frMask = -1.0f;
-        if (h <= 0.0f) {
-            frMask = -2.0f;
-        } else if (depthAt(std::max(0,i-1),j) <= 0.0f ||
-                   depthAt(std::min(nx+3,i+1),j) <= 0.0f ||
-                   depthAt(i,std::max(0,j-1)) <= 0.0f ||
-                   depthAt(i,std::min(ny+3,j+1)) <= 0.0f) {
-            const float safeDepth = std::max(h,1.0e-6f);
-            frMask = std::hypot(ic[4*cell+1],ic[4*cell+2]) /
-                     (safeDepth*std::sqrt(gravity*safeDepth));
+        WetDryMask mask = WetDryMask::Dry;
+        if (h > 0.0f) {
+            const bool allWet =
+                depthAt(std::max(0,i-1),j) > 0.0f &&
+                depthAt(std::min(nx+3,i+1),j) > 0.0f &&
+                depthAt(i,std::max(0,j-1)) > 0.0f &&
+                depthAt(i,std::min(ny+3,j+1)) > 0.0f;
+            mask = allWet ? WetDryMask::Wet : WetDryMask::Front;
         }
-        ic[4*cell+3] = frMask;
+        ic[4*cell+3] = static_cast<float>(mask);
     }
 
     // Only eta_init writes the initial full-domain state. Regional outputs

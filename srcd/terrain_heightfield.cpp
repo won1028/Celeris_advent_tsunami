@@ -16,7 +16,7 @@
  *   Copyright (C) 2012, Stephen Thompson.
  *
  *   This file is part of Celeris software. Celeris is an interactive
- *	 Boussinesq-type, coastal wave solver and visualizer. 
+ *	 Boussinesq-type, coastal wave solver and visualizer.
  *
  *   Celeris is free software: you can redistribute it
  *   and/or modify it under the terms of the GNU General Public
@@ -164,13 +164,13 @@ void decodeLine (std::string* tag, std::string* value, std::string line) {
     bool tagDone = false;
 	while (i < line.length() && !tagDone)
     {
-        if (line[i] == ' ' || line[i] == '\t' ){ 
+        if (line[i] == ' ' || line[i] == '\t' ){
             //go
             i++;
         }
         else if (line[i] == '['){
             while (i<line.length() && !tagDone){
-                
+
 				*tag += line[i];
                 if (line[i] == ']') {
                     tagDone = true;
@@ -234,7 +234,7 @@ void readBathymetry (){
 
 	std::ifstream in ((initSetting.bathymetryFileName).c_str());
 	//MISSING catch
-	
+
 	if (initSetting.hasDomainGeo) {
         bathymetry_nx = g_nlon = initSetting.nx;
         bathymetry_ny = g_nlat = initSetting.ny;
@@ -261,7 +261,7 @@ void readBathymetry (){
 				tag.clear();
 				value.clear();
 				decodeLine(&tag, &value, line);
-				
+
 				if (tag != "Invalid" && value != "Invalid" && value != "") {
 
 					if (tag == "[length]") {
@@ -835,7 +835,7 @@ void UpdateTerrainHeightfield(bool sourceReady){
 
     g_terrain_heightfield.reset(new TerrainEntry[pitch * (ny + 4)]);
     g_bottom.reset(new BottomEntry[pitch * (ny + 4)]);
-    g_metric.reset(new MetricEntry[pitch * (ny + 4)]);
+    g_metric.reset(new MetricEntry[ny + 4]);
 
     // BX(i,j) = 0.5 * (B(i+1/2, j-1/2) + B(i+1/2, j+1/2))
     // BY(i,j) = 0.5 * (B(i-1/2, j+1/2) + B(i+1/2, j+1/2))
@@ -863,55 +863,54 @@ void UpdateTerrainHeightfield(bool sourceReady){
     progress.next("Building spherical metric and Coriolis fields...");
     // 6) fill metric entries
     for (int j = 0; j < ny + 4; ++j) {
-        for (int i = 0; i < nx + 4; ++i) {
-            MetricEntry& m = g_metric[j * pitch + i];
+        MetricEntry& m = g_metric[j * pitch + i];
 
-            // Cartesian grid switch:
-            // - dx_global_sph = coslat * dx_global -> dx_global
-            // - one_over_dx_sph = seclat * one_over_dx -> one_over_dx
-            // - spherical source terms using tanlat -> 0
-            // - Coriolis source terms -> 0
-            if (initSetting.isCartesianGrid) {
-                m.coslat   = 1.0f;
-                m.seclat   = 1.0f;
-                m.tanlat   = 0.0f;
-                m.coriolis = 0.0f;
-                continue;
-            }
+        // Cartesian grid switch:
+        // - dx_global_sph = coslat * dx_global -> dx_global
+        // - one_over_dx_sph = seclat * one_over_dx -> one_over_dx
+        // - spherical source terms using tanlat -> 0
+        // - Coriolis source terms -> 0
+        if (initSetting.isCartesianGrid) {
+            m.coslat   = 1.0f;
+            m.seclat   = 1.0f;
+            m.tanlat   = 0.0f;
+            m.coriolis = 0.0f;
+            continue;
+        }
 
-            if (g_geo_valid) {
-                double lon_deg = 0.0;
-                double lat_deg = 0.0;
+        if (g_geo_valid) {
+            double lon_deg = 0.0;
+            double lat_deg = 0.0;
 
-                if (TerrainGetCellLonLat(i, j, lon_deg, lat_deg)) {
-                    const double PI = std::acos(-1.0);
-                    const double OMEGA = 7.2921150e-5;   // rad/s
-                    const double lat_rad = lat_deg * (PI / 180.0);
+            if (TerrainGetCellLonLat(2, j, lon_deg, lat_deg)) {
+                const double PI = std::acos(-1.0);
+                const double OMEGA = 7.2921150e-5;   // rad/s
+                const double lat_rad = lat_deg * (PI / 180.0);
 
-                    double coslat = std::cos(lat_rad);
+                double coslat = std::cos(lat_rad);
 
-                    const double cos_eps = 1.0e-6;
-                    if (std::fabs(coslat) < cos_eps) {
-                        coslat = (coslat >= 0.0) ? cos_eps : -cos_eps;
-                    }
-
-                    m.coslat   = (float)coslat;
-                    m.seclat   = (float)(1.0 / coslat);
-                    m.tanlat   = (float)std::tan(lat_rad);
-                    m.coriolis = (float)(2.0 * OMEGA * std::sin(lat_rad));
-                } else {
-                    m.coslat   = 1.0f;
-                    m.seclat   = 1.0f;
-                    m.tanlat   = 0.0f;
-                    m.coriolis = 0.0f;
+                const double cos_eps = 1.0e-6;
+                if (std::fabs(coslat) < cos_eps) {
+                    coslat = (coslat >= 0.0) ? cos_eps : -cos_eps;
                 }
+
+                m.coslat   = (float)coslat;
+                m.seclat   = (float)(1.0 / coslat);
+                m.tanlat   = (float)std::tan(lat_rad);
+                m.coriolis = (float)(2.0 * OMEGA * std::sin(lat_rad));
             } else {
                 m.coslat   = 1.0f;
                 m.seclat   = 1.0f;
                 m.tanlat   = 0.0f;
                 m.coriolis = 0.0f;
             }
+        } else {
+            m.coslat   = 1.0f;
+            m.seclat   = 1.0f;
+            m.tanlat   = 0.0f;
+            m.coriolis = 0.0f;
         }
+    }
     }
 
     progress.next("Building terrain heightfield and bed gradients...");
@@ -924,8 +923,8 @@ void UpdateTerrainHeightfield(bool sourceReady){
 
 float GetTerrainHeight(float x, float y){
     const int width = GetIntSetting("mesh_size_x");
-    const int height = GetIntSetting("mesh_size_y");    
-    
+    const int height = GetIntSetting("mesh_size_y");
+
     const float L = GetSetting("valley_length");
     const float W = GetSetting("valley_width");
 
@@ -941,7 +940,7 @@ float GetTerrainHeight(float x, float y){
     // now add 2 to account for ghost cells
     x += 2;
     y += 2;
-    
+
     const int xdown = RoundDown(x);
     const int xup = RoundUp(x);
     const int ydown = RoundDown(y);
@@ -951,7 +950,7 @@ float GetTerrainHeight(float x, float y){
     const float yfrac = y - ydown;
 
     const int pitch = width + 4;
-    
+
     const float result_y_down = Lerp(xfrac,
                                      g_terrain_heightfield[ydown * pitch + xdown].B,
                                      g_terrain_heightfield[ydown * pitch + xup].B);

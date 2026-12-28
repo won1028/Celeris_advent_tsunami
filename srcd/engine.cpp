@@ -3922,8 +3922,8 @@ void ShallowWaterEngine::createTerrainTexture()
                   0);
 
 	CreateTexture(device,
-				  GetIntSetting("mesh_size_x") + 4,
 				  GetIntSetting("mesh_size_y") + 4,
+                  1,
 				  0,  // initial data
 			  	  DXGI_FORMAT_R32G32B32A32_FLOAT,
 			  	  false,
@@ -4946,7 +4946,7 @@ void ShallowWaterEngine::fillTerrainTexture()
 								   0,  // subresource
 								   0,  // overwrite whole resource
 								   &g_metric[0],
-								   (nx+4) * 16,
+								   static_cast<UINT>((ny + 4) * sizeof(MetricEntry)),
 								   0);
 
         // Loop through and change h values back into w values
@@ -5016,7 +5016,7 @@ void ShallowWaterEngine::fillTerrainTextureLite()
                                0,  // subresource
                                0,  // overwrite whole resource
                                &g_metric[0],
-                               (nx+4) * 16,
+                               static_cast<UINT>((ny + 4) * sizeof(MetricEntry)),
                                0); // slab pitch
 
     // need to re-bootstrap

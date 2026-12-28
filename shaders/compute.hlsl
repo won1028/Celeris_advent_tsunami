@@ -187,6 +187,11 @@ Texture2D<float3> txBottom : register( t1 );
 // .a = coriolis
 Texture2D<float4> txMetric : register( t18 );
 
+float4 LoadMetric(int row)
+{
+	return txMetric.Load(int3(row, 0, 0));
+}
+
 // .r = w_bar
 // .g = hu_bar
 // .b = hv_bar
@@ -596,7 +601,7 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	float B_minX = min(B.g, B.a);
 	float B_minY = min(B.r, B.b);
 
-	const float4 metric_here = txMetric.Load(idx);
+	const float4 metric_here = LoadMetric(idx.y);
 	const float coslat_here = metric_here.r;
 
 	const float dx_global_sph = coslat_here * dx_global;
@@ -779,7 +784,7 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
     const float vW_east = txV.Load(idx + int3(1,0,0)).a;
     const float vS_north = txV.Load(idx + int3(0,1,0)).b;
 
-	// const float4 metric_here = txMetric.Load(idx); // jewon
+	// const float4 metric_here = LoadMetric(idx.y); // jewon
 
 	// const float seclat_here = metric_here.b; // jewon
 	// const float seclat_east = metric_east.b; // jewon
@@ -916,7 +921,7 @@ PASS_2A_OUTPUT Pass2A(VS_OUTPUT input)
 	const float hUx = txDXDYnew.Load(idx + int3(0, +1, 0)).b; // SOON
 	const float hUy = txDXDYnew.Load(idx + int3(0, +1, 0)).a; // SOON
 
-	const float coslat_here  = txMetric.Load(idx).r;
+	const float coslat_here  = LoadMetric(idx.y).r;
 	// const float coslat_east  = txMetric.Load(idx + int3(+1, 0, 0)).r;
 	// const float coslat_north = txMetric.Load(idx + int3(0, +1, 0)).r;
 
@@ -1170,7 +1175,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	const float hx = txDXDYnew.Load(idx).b;
 	const float hy = txDXDYnew.Load(idx).a;
 
-	const float4 metric_here = txMetric.Load(idx);
+	const float4 metric_here = LoadMetric(idx.y);
 	const float coslat = metric_here.r;
 	const float seclat = metric_here.g;
 	const float tanlat = metric_here.b;
@@ -1510,27 +1515,37 @@ float StateDepth(int2 cell)
 
 float StateFrValue(int3 idx, float4 state, float h)
 {
-    [branch]
-    if (h <= 0.0f)
-        return STATE_FR_DRY;
+    float result = STATE_FR_DRY;
 
-    uint width, height;
-    txState.GetDimensions(width,height);
-    const int2 lo = int2(0,0);
-    const int2 hi = int2(width,height) - 1;
-    const int2 cell = idx.xy;
-    const float h_w = StateDepth(max(cell - int2(1,0),lo));
-    const float h_e = StateDepth(min(cell + int2(1,0),hi));
-    const float h_s = StateDepth(max(cell - int2(0,1),lo));
-    const float h_n = StateDepth(min(cell + int2(0,1),hi));
     [branch]
-    if (min(min(h_w,h_e),min(h_s,h_n)) > 0.0f)
-        return STATE_FR_WET;
+    if (h > 0.0f)
+    {
+        const int2 lo = int2(0, 0);
+        const int2 hi = int2(nx + 3, ny + 3);
+        const int2 cell = idx.xy;
 
-    // The floor prevents underflow only in the diagnostic denominator;
-    // neither the actual depth nor the conserved momentum is clamped.
-    const float safeDepth = max(h, STATE_FR_MIN_DEPTH);
-    return length(state.gb) / (safeDepth * sqrt(g * safeDepth));
+        const float h_w = StateDepth(max(cell - int2(1, 0), lo));
+        const float h_e = StateDepth(min(cell + int2(1, 0), hi));
+        const float h_s = StateDepth(max(cell - int2(0, 1), lo));
+        const float h_n = StateDepth(min(cell + int2(0, 1), hi));
+
+        const float h_min = min(min(h_w, h_e), min(h_s, h_n));
+
+        [branch]
+        if (h_min > 0.0f)
+        {
+            result = STATE_FR_WET;
+        }
+        else
+        {
+            const float safeDepth = max(h, STATE_FR_MIN_DEPTH);
+
+            result = length(state.gb)
+                   / (safeDepth * sqrt(g * safeDepth));
+        }
+    }
+
+    return result;
 }
 
 float4 StateWithFrMask(int3 idx, float4 state, float h)

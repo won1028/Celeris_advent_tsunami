@@ -205,8 +205,8 @@ static const int MASK_DRY   =  1;
 static const float FR_FACE_MAX = 1.0f;
 // Optional nonconservative wet-front cleanup for the NLSW solver.
 static const bool REMOVE_WETDRY_ISLANDS = true;
-Texture2D<float4> txDXDYnew : register(t13); // SOON
-Texture2D<float4> txLocalTime : register(t16); // SOON
+// RG32F: effective reconstructed mean depths (hx, hy) for Pass 3.
+Texture2D<float2> txEffectiveDepth : register(t13);
 // RG32F peak history: (eta_max, h_max)
 Texture2D<float2> txPeak : register(t17);
 
@@ -297,7 +297,7 @@ struct PASS_1_OUTPUT {
     float4 h  : SV_TARGET0;    // {hN, hE, hS, hW}
     float4 u  : SV_TARGET1;    // {uN, uE, uS, uW}
     float4 v  : SV_TARGET2;    // {vN, vE, vS, vW}
-	float4 dxdynew : SV_TARGET3;    // (dxnew, dy_new, hbar_x, hbar_y)
+    float2 effectiveDepth : SV_TARGET3; // (hbar_x, hbar_y)
 };
 
 struct PASS_2_OUTPUT {
@@ -305,10 +305,6 @@ struct PASS_2_OUTPUT {
     float4 yflux : SV_TARGET1;   // {Hy1, Hy2, Hy3, unused}
 	float4 xfluxG : SV_TARGET2;   // {mass diffusion, x-pressure+x-momentum diffusion, y-momentum diffusion, x-momentum diffusion}
 	float4 yfluxG : SV_TARGET3;   // {mass diffusion, x-momentum diffusion, y-pressure+y-momentum diffusion, y-momentum diffusion}
-};
-
-struct PASS_2A_OUTPUT {
-	float4 dt_local : SV_TARGET0;   // {dt_local_x, dt_local_y, unused, unused}
 };
 
 struct PASS_3_OUTPUT {
@@ -614,7 +610,7 @@ float NumericalFlux(float aplus, float aminus, float Fplus, float Fminus, float 
 //
 // t0: txState
 // t1: txBottom
-// Output: txH, txU, txV, dxdynew
+// Output: txH, txU, txV, txEffectiveDepth
 //
 // Runs on bulk + first ghost layer either side
 PASS_1_OUTPUT Pass1(VS_OUTPUT input)
@@ -816,7 +812,11 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
         LimitFaceFroude(h.b, output.u.b, output.v.b);
     }
 
-	output.dxdynew = float4(dx_local_sph, dy_local, 0.5f * (h.g + h.a) * dx_local_sph / dx_global_sph, 0.5f * (h.r + h.b) * dy_local / dy_global); // dxnew, dynew, hx, hy
+    // Local wet lengths remain temporary reconstruction values: preserve the
+    // original effective-depth formulas without storing the lengths themselves.
+    output.effectiveDepth = float2(
+        0.5f * (h.g + h.a) * dx_local_sph / dx_global_sph,
+        0.5f * (h.r + h.b) * dy_local / dy_global);
 	return output;
 }
 
@@ -999,145 +999,6 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
     }
 
     return output;
-}
-
-// Pass 2A -- Calculate local time steps
-//
-// t0: w
-// t1: B
-// t2: xflux
-// t3: yflux
-//
-// Output: local time steps (dtx, dty)
-//
-// Runs on bulk + first ghost layer to west and south only
-PASS_2A_OUTPUT Pass2A(VS_OUTPUT input)
-{
-
-	const int3 idx = GetTexIdx(input);
-
-	const float4 xflux_here = txXFlux.Load(idx); // SOON
-	const float4 xflux_east = txXFlux.Load(idx + int3(+1, 0, 0)); // SOON
-	const float4 xflux_west = txXFlux.Load(idx + int3(-1, 0, 0)); // SOON
-	const float4 yflux_here = txYFlux.Load(idx); // SOON
-	const float4 yflux_north = txYFlux.Load(idx + int3(0, +1, 0)); // SOON
-	const float4 yflux_south = txYFlux.Load(idx + int3(0, -1, 0)); // SOON
-
-	const float4 xflux_northR = txXFlux.Load(idx + int3(0, +1, 0)); // SOON
-	const float4 xflux_northL = txXFlux.Load(idx + int3(-1, +1, 0)); // SOON
-	const float4 yflux_eastU = txYFlux.Load(idx + int3(+1, 0, 0)); // SOON
-	const float4 yflux_eastD = txYFlux.Load(idx + int3(+1, -1, 0)); // SOON
-
-	const float dx_local_sph = txDXDYnew.Load(idx).r;
-	const float dy_local = txDXDYnew.Load(idx).g;
-	// const float dx_localR = txDXDYnew.Load(idx + int3(+1, 0, 0)).r;
-	// const float dy_localR = txDXDYnew.Load(idx + int3(+1, 0, 0)).g;
-	// const float dx_localU = txDXDYnew.Load(idx + int3(0, +1, 0)).r;
-	// const float dy_localU = txDXDYnew.Load(idx + int3(0, +1, 0)).g;
-
-	const float hx = txDXDYnew.Load(idx).b;
-	const float hy = txDXDYnew.Load(idx).a;
-	const float hRx = txDXDYnew.Load(idx + int3(+1, 0, 0)).b; // SOON
-	const float hRy = txDXDYnew.Load(idx + int3(+1, 0, 0)).a; // SOON
-	const float hUx = txDXDYnew.Load(idx + int3(0, +1, 0)).b; // SOON
-	const float hUy = txDXDYnew.Load(idx + int3(0, +1, 0)).a; // SOON
-
-	const float coslat_here  = LoadMetric(idx.y).r;
-	// const float coslat_east  = txMetric.Load(idx + int3(+1, 0, 0)).r;
-	// const float coslat_north = txMetric.Load(idx + int3(0, +1, 0)).r;
-
-	const float dx_global_sph = coslat_here * dx_global;
-	// const float dx_global_sph_east  = coslat_east * dx_global;
-	// const float dx_global_sph_north = coslat_north * dx_global;
-
-	// float tdrainX, tdrainY;
-	// if (hx * dx_global >= hy * dy_global) {
-	// 	tdrainY = (hy * dy_global) / (max(xflux_here.r, 0) + max(-xflux_west.r, 0) + max(yflux_here.r, 0) + max(-yflux_south.r, 0));
-	// 	tdrainX = tdrainY + max(hx * dx_global - hy * dy_global, 0) / (max(xflux_here.r, 0) + max(- xflux_west.r, 0));
-	// }
-	// else {
-	// 	tdrainX = hx * dx_global / (max(xflux_here.r, 0) + max(-xflux_west.r, 0) + max(yflux_here.r, 0) + max(-yflux_south.r, 0));
-	// 	tdrainY = tdrainX + max(hy * dy_global - hx * dx_global, 0) / (max(yflux_here.r, 0) + max(- yflux_south.r, 0));
-	// }
-
-	float tdrainX, tdrainY;
-	if (hx  * dx_global_sph >= hy  * dy_global) {
-		tdrainY = hy  * dy_global / (max(xflux_here.r, 0) + max(-xflux_west.r, 0) + max(yflux_here.r, 0) + max(-yflux_south.r, 0));
-		tdrainX = tdrainY + max(hx  * dx_global_sph - hy  * dy_global, 0) / (max(xflux_here.r, 0) + max(-xflux_west.r, 0));
-	}
-	else {
-		tdrainX = hx  * dx_global_sph / (max(xflux_here.r, 0) + max(-xflux_west.r, 0) + max(yflux_here.r, 0) + max(-yflux_south.r, 0));
-		tdrainY = tdrainX + max(hy  * dy_global - hx  * dx_global_sph, 0) / (max(yflux_here.r, 0) + max(-yflux_south.r, 0));
-	}
-
-	// float tdrainRX, tdrainRY;
-	// if (hRx * dx_global >= hRy * dy_global) {
-	// 	tdrainRY = (hRy * dy_global) / (max(xflux_east.r, 0) + max(-xflux_here.r, 0) + max(yflux_eastU.r, 0) + max(-yflux_eastD.r, 0));
-	// 	tdrainRX = tdrainRY + max(hRx * dx_global - hRy * dy_global, 0) / (max(xflux_east.r, 0) + max(-xflux_here.r, 0));
-	// }
-	// else {
-	// 	tdrainRX = (hRx * dx_global) / (max(xflux_east.r, 0) + max(-xflux_here.r, 0) + max(yflux_eastU.r, 0) + max(-yflux_eastD.r, 0));
-	// 	tdrainRY = tdrainRX + max(hRy * dy_global - hRx * dx_global, 0) / (max(yflux_eastU.r, 0) + max(-yflux_eastD.r, 0));
-	// }
-
-	float tdrainRX, tdrainRY;
-	if (hRx * dx_global_sph >= hRy * dy_global) {
-		tdrainRY = hRy * dy_global / (max(xflux_east.r, 0) + max(-xflux_here.r, 0) + max(yflux_eastU.r, 0) + max(-yflux_eastD.r, 0));
-		tdrainRX = tdrainRY + max(hRx * dx_global_sph - hRy * dy_global, 0) / (max(xflux_east.r, 0) + max(-xflux_here.r, 0));
-	}
-	else {
-		tdrainRX = hRx * dx_global_sph / (max(xflux_east.r, 0) + max(-xflux_here.r, 0) + max(yflux_eastU.r, 0) + max(-yflux_eastD.r, 0));
-		tdrainRY = tdrainRX + max(hRy * dy_global - hRx * dx_global_sph, 0) / (max(yflux_eastU.r, 0) + max(-yflux_eastD.r, 0));
-	}
-
-	// float tdrainUX, tdrainUY;
-	// if (hUx * dx_global >= hUy * dy_global) {
-	// 	tdrainUY = hUy * dy_global / (max(xflux_northR.r, 0) + max(-xflux_northL.r, 0) + max(yflux_north.r, 0) + max(-yflux_here.r, 0));
-	// 	tdrainUX = tdrainUY + max(hUx * dx_global - hUy * dy_global, 0) / (max(xflux_northR.r, 0) + max(-xflux_northL.r, 0));
-	// }
-	// else {
-	// 	tdrainUX = hUx * dx_global / (max(xflux_northR.r, 0) + max(-xflux_northL.r, 0) + max(yflux_north.r, 0) + max(-yflux_here.r, 0));
-	// 	tdrainUY = tdrainUX + max(hUy * dy_global - hUx * dx_global, 0) / (max(yflux_north.r, 0) + max(-yflux_here.r, 0));
-	// }
-
-	float tdrainUX, tdrainUY;
-	if (hUx * dx_global_sph >= hUy * dy_global) {
-		tdrainUY = hUy * dy_global / (max(xflux_northR.r, 0) + max(-xflux_northL.r, 0) + max(yflux_north.r, 0) + max(-yflux_here.r, 0));
-		tdrainUX = tdrainUY + max(hUx * dx_global_sph - hUy * dy_global, 0) / (max(xflux_northR.r, 0) + max(-xflux_northL.r, 0));
-	}
-	else {
-		tdrainUX = hUx * dx_global_sph / (max(xflux_northR.r, 0) + max(-xflux_northL.r, 0) + max(yflux_north.r, 0) + max(-yflux_here.r, 0));
-		tdrainUY = tdrainUX + max(hUy * dy_global - hUx * dx_global_sph, 0) / (max(yflux_north.r, 0) + max(-yflux_here.r, 0));
-	}
-
-	float dtx = dt;
-	float dty = dt;
-	// if (dx_local < dx_global) {
-	if (dx_local_sph < dx_global_sph) {
-		if (xflux_here.r > 0) {
-			dtx = min(dt, tdrainX);
-		}
-		else if (xflux_here.r < 0) {
-			dtx = min(dt, tdrainRX);
-		}
-	}
-
-	if (dy_local < dy_global) {
-		if (yflux_here.r > 0) {
-			dty = min(dt, tdrainY);
-		}
-		else if (yflux_here.r < 0) {
-			dty = min(dt, tdrainUY);
-		}
-	}
-
-	// compute fluxes
-	PASS_2A_OUTPUT output = (PASS_2A_OUTPUT)0;
-	output.dt_local = float4(dtx, dty, 0, 0);
-//	output.dt_local = float4(dt, dt, 0, 0);
-
-	return output;
-
 }
 
 float FrictionCalc(float hu, float hv, float h)
@@ -1349,19 +1210,15 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	}
 
 	const float h = max(0, in_state_here.r - B_here.b);
-	const float hx = txDXDYnew.Load(idx).b;
-	const float hy = txDXDYnew.Load(idx).a;
+    const float2 effectiveDepth = txEffectiveDepth.Load(idx);
+    const float hx = effectiveDepth.r;
+    const float hy = effectiveDepth.g;
 
 	const float4 metric_here = LoadMetric(idx.y);
 	const float coslat = metric_here.r;
 	const float seclat = metric_here.g;
 	const float tanlat = metric_here.b;
 	const float coriolis = metric_here.a;
-
-	const float dtx_here  = txLocalTime.Load(idx).r;
-	const float dtx_west  = txLocalTime.Load(idx + int3(-1, 0, 0)).r;
-	const float dty_here  = txLocalTime.Load(idx).g;
-	const float dty_south = txLocalTime.Load(idx + int3(0, -1, 0)).g;
 
 	float4 xflux_here  = txXFlux.Load(idx); // SOON
 	float4 xflux_west  = txXFlux.Load(idx + int3(-1, 0, 0)); // SOON
@@ -1545,28 +1402,15 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	// 		- killerY * key * g_over_dy * hy * (B_here.r - BY_south) - in_state_here.b * friction_,
 	// 		hc_by_dx_dx + hc_by_dy_dy + 2.0f * hc_by_dx_dy); // SOON
 
-	// jewon spherical coordinates
-	const float4 d_by_dt =
-		  (xflux_west * dtx_west - xflux_here * dtx_here) * one_over_dx_sph / dt
-		+ (xfluxG_west - xfluxG_here) * one_over_dx_sph
-		+ (yflux_south * dty_south - yflux_here * dty_here) * one_over_dy / dt
-		+ (yfluxG_south - yfluxG_here) * one_over_dy
-		+ source_term; // local time weight in advection
+    // Spatial RHS with a single global time step. The former local-time
+    // weights cancel when dtx = dty = dt; apply dt only in the time integrator.
+    const float4 d_by_dt =
+          (xflux_west - xflux_here) * one_over_dx_sph
+        + (xfluxG_west - xfluxG_here) * one_over_dx_sph
+        + (yflux_south - yflux_here) * one_over_dy
+        + (yfluxG_south - yfluxG_here) * one_over_dy
+        + source_term;
 
-	// const float4 d_by_dt =
-	// 	  (xflux_west * dtx_west - xflux_here * dtx_here) * one_over_dx / dt
-	// 	+ (xfluxG_west - xfluxG_here) * one_over_dx * killerX
-	// 	+ (yflux_south * dty_south - yflux_here * dty_here) * one_over_dy / dt
-	// 	+ (yfluxG_south - yfluxG_here) * one_over_dy * killerY
-	// 	+ source_term; // local time weight in advection
-
-/*	const float4 d_by_dt =
-		  (xflux_west - xflux_here) * one_over_dx
-		+ (xfluxG_west - xfluxG_here) * one_over_dx * killerX
-		+ (yflux_south - yflux_here) * one_over_dy
-		+ (yfluxG_south - yfluxG_here) * one_over_dy * killerY
-		+ source_term;
-*/
 /*
 	float F_star = (1.0f / 6.0f * d_here *
 	(dd_by_dx * ((one_over_dy / 2.0f) * (in_state_up.b - in_state_down.b)) +

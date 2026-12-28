@@ -182,7 +182,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11VertexShader> m_psTerrainVertexShader, m_psWaterVertexShader;
     Coercri::ComPtrWrapper<ID3D11PixelShader> m_psTerrainPixelShader, m_psWaterPixelShader;
     Coercri::ComPtrWrapper<ID3D11VertexShader> m_psSimVertexShader;
-    Coercri::ComPtrWrapper<ID3D11PixelShader> m_psSimPixelShader[4], m_psGetStatsPixelShader; // SOON
+    Coercri::ComPtrWrapper<ID3D11PixelShader> m_psSimPixelShader[3], m_psGetStatsPixelShader;
     Coercri::ComPtrWrapper<ID3D11PixelShader> st_psCopyFromXxandXyPixelShader, st_psCyclicReduceDx_PixelShader, st_psCyclicSubstituteXx_PixelShader;
 	Coercri::ComPtrWrapper<ID3D11PixelShader> st_psCyclicReduceDy_PixelShader, st_psCyclicSubstituteXy_PixelShader;
 	Coercri::ComPtrWrapper<ID3D11PixelShader> m_psLaxWendroffPixelShader;
@@ -237,7 +237,7 @@ private:
     // State A/B ping-pong between (w, hu, hv, mask) and reconstructed
     // face depth H (hN, hE, hS, hW). State.a is an integer-valued FP32 mask:
     // -1 fully wet, 0 wet-side wet/dry front, 1 dry.
-    // Peak slots are RG32F; all others RGBA32F.
+    // Peak slots and effective depths are RG32F; all others RGBA32F.
     enum SimTextureSlot : int {
         TEX_STATE_A = 0,
         TEX_STATE_B = 1,
@@ -268,9 +268,8 @@ private:
 
         TEX_RESERVED        = 19, // Not allocated.
 
-        TEX_DXDY_NEW        = 20,
-        TEX_LOCAL_DT        = 21,
-        NUM_OF_TEXTURES     = 22  // Slot count; 21 allocated.
+        TEX_EFFECTIVE_DEPTH = 20, // RG32F: (hx, hy)
+        NUM_OF_TEXTURES     = 21  // Slot count; 20 allocated.
     };
 
     // Preserve the existing two-slot state cycle without hard-coded indices.

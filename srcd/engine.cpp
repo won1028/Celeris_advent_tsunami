@@ -1925,10 +1925,9 @@ void ShallowWaterEngine::timestep()
     ID3D11ShaderResourceView * v_tex = m_psSimTextureView[TEX_V].get();
     ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[TEX_XFLUX].get();
     ID3D11ShaderResourceView * yflux_tex = m_psSimTextureView[TEX_YFLUX].get();
-	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[TEX_DXDY_NEW].get();
+	ID3D11ShaderResourceView * effective_depth_tex = m_psSimTextureView[TEX_EFFECTIVE_DEPTH].get();
 	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[TEX_XFLUX_G].get();
 	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[TEX_YFLUX_G].get();
-	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[TEX_LOCAL_DT].get();
 
 	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[otherStateSlot(sim_idx)].get();
     ID3D11RenderTargetView * old_gradients_target = m_psSimRenderTargetView[old_index].get();
@@ -1944,10 +1943,9 @@ void ShallowWaterEngine::timestep()
     ID3D11RenderTargetView * v_target = m_psSimRenderTargetView[TEX_V].get();
     ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
     ID3D11RenderTargetView * yflux_target = m_psSimRenderTargetView[TEX_YFLUX].get();
-	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[TEX_DXDY_NEW].get();
+	ID3D11RenderTargetView * effective_depth_target = m_psSimRenderTargetView[TEX_EFFECTIVE_DEPTH].get();
 	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[TEX_XFLUX_G].get();
 	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[TEX_YFLUX_G].get();
-	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[TEX_LOCAL_DT].get();
 
     // Common Settings
 
@@ -1988,14 +1986,14 @@ void ShallowWaterEngine::timestep()
     // per RHS evaluation, after obtaining the current State SRV/RTV slots.
     const auto reconstructFaces = [&]() {
         // read: old_state; bottom; metric
-        // write: h, u, v, dxdynew
+        // write: h, u, v, effective depth (hx, hy)
 		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_DXDY_NEW].get(), clear0);
+		context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_EFFECTIVE_DEPTH].get(), clear0);
 
         vert_buf = m_psSimVertexBuffer11.get();
         context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 
-		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, dxdynew_target};
+		ID3D11RenderTargetView * p1_tgt[] = { new_state_or_h_target, u_target, v_target, effective_depth_target};
 		context->OMSetRenderTargets(4, &p1_tgt[0], 0);
 
         context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
@@ -2025,8 +2023,6 @@ void ShallowWaterEngine::timestep()
 	// 					  st_psTriDigTexture_D1y[0].get());
 	// context->CopyResource(m_psSimTexture[TEX_YFLUX_G].get(),
 	// 					  st_psTriDigTexture_D1x[0].get());
-	// context->CopyResource(m_psSimTexture[TEX_LOCAL_DT].get(),
-	// 				      st_psTriDigTexture_D1y[0].get());
 	const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
 	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_XFLUX].get(), clear0);
 	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_YFLUX].get(), clear0);
@@ -2056,42 +2052,17 @@ void ShallowWaterEngine::timestep()
     ID3D11ShaderResourceView* p2_wetdry_nulls[] = {nullptr, nullptr};
     context->PSSetShaderResources(19, 2, p2_wetdry_nulls);
 
-	// Pass 2A
-	// read: w, B, xflux, yflux, dxdynew(hx,hy,dx,dy)
-	// write: dtx, dty
-
-	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_LOCAL_DT].get(), clear0);
-
-	vert_buf = m_psSimVertexBuffer10.get();
-	context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-
-	ID3D11RenderTargetView* p2A_tgt[] = { dt_local_target, 0 };
-	context->OMSetRenderTargets(2, &p2A_tgt[0], 0);
-
-	context->PSSetShaderResources(0, 1, &old_state_tex);
-	context->PSSetShaderResources(1, 1, &bottom_tex);
-	context->PSSetShaderResources(2, 1, &xflux_tex);
-	context->PSSetShaderResources(3, 1, &yflux_tex);
-	context->PSSetShaderResources(13, 1, &dxdynew_tex); // SOON
-	context->PSSetShaderResources(18, 1, &metric_tex); // jewon
-
-	context->PSSetShader(m_psSimPixelShader[3].get(), 0, 0);
-
-
-	context->Draw(6, 0);
-
 	// Pass 3
-    // read: old_state, bottom, xflux, yflux
+    // read: old_state, bottom, xflux, yflux, effective depth
     // write: new_state
 
-	// reset new_state_or_h to zero
-	// context->CopyResource(m_psSimTexture[otherStateSlot(sim_idx)].get(), st_psTriDigTexture_D1x[0].get()); //st_psTriDigTexture_D1x is all zeros!!!
-	context->ClearRenderTargetView(m_psSimRenderTargetView[otherStateSlot(sim_idx)].get(), clear0);
+    // Pass 2 still has the reconstructed H texture bound at t0. Release it
+    // BEFORE clearing or rebinding the same resource as the new-State RTV.
+    context->PSSetShaderResources(0, 1, &pNULL);
+    context->ClearRenderTargetView(new_state_or_h_target, clear0);
 
 	vert_buf = m_psSimVertexBuffer00.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-
-    context->PSSetShaderResources(0, 1, &pNULL); // unbind new_state_or_h_target so we can set it as output.
 
 	ID3D11RenderTargetView * p3_tgt[] = { new_state_or_h_target, scratch_gradients_target, F_G_star_scratch_gradients_target}; // SOON
 	context->OMSetRenderTargets(3, &p3_tgt[0], 0);
@@ -2129,10 +2100,9 @@ void ShallowWaterEngine::timestep()
 	}
 	context->PSSetShaderResources(8, 1, &F_G_star_old_gradients_tex);
 	context->PSSetShaderResources(9, 1, &F_G_star_old_old_gradients_tex);
-	context->PSSetShaderResources(13, 1, &dxdynew_tex); // SOON
+	context->PSSetShaderResources(13, 1, &effective_depth_tex); // SOON
 	context->PSSetShaderResources(14, 1, &xfluxG_tex); // SOON
 	context->PSSetShaderResources(15, 1, &yfluxG_tex); // SOON
-	context->PSSetShaderResources(16, 1, &dt_local_tex); // SOON
 	context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 	if(timeScheme == corrector)
 	{
@@ -3654,7 +3624,6 @@ void ShallowWaterEngine::createShadersAndInputLayout()
     CreateVertexShader(device, compute_hlsl.c_str(), "SimVertexShader", bytecode, m_psSimVertexShader);
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass1", m_psSimPixelShader[0]);
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass2", m_psSimPixelShader[1]);
-	CreatePixelShader(device, compute_hlsl.c_str(), "Pass2A", m_psSimPixelShader[3]); // SOON
     CreatePixelShader(device, compute_hlsl.c_str(), "Pass3Predictor", m_psSimPixelShader[2]);
     Coercri::ComPtrWrapper<ID3DBlob> peakBytecode;
     CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex);
@@ -4537,7 +4506,8 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 
     for (int i = 0; i < NUM_OF_TEXTURES; ++i) {
         if (i == TEX_RESERVED) continue; // Leave the reserved slot unallocated.
-        const DXGI_FORMAT format = (i == TEX_PEAK_A || i == TEX_PEAK_B)
+        const DXGI_FORMAT format =
+            (i == TEX_PEAK_A || i == TEX_PEAK_B || i == TEX_EFFECTIVE_DEPTH)
             ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
         CreateTexture(device,
                       nx + 4,

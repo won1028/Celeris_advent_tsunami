@@ -137,6 +137,7 @@ private:
     void applyDueRuptures(double time, int stateIndex);
     void uploadRuptureTerrain();
     void updatePeak(int stateIndex, bool resetDepth = false);
+    ID3D11Texture2D* peakStagingFor(ID3D11Texture2D* source);
     Coercri::ComPtrWrapper<ID3D11VertexShader> peakVertex;
     Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel, peakResetDepthPixel;
     std::vector<std::pair<double,std::string>> ruptureMaps;
@@ -232,7 +233,7 @@ private:
 
     // Simulation texture slots (CPU resource arrays only; not HLSL registers).
     // State A/B ping-pong between (w, hu, hv, unused) and reconstructed
-    // face depth H (hN, hE, hS, hW). All allocated slots remain RGBA32F.
+    // face depth H (hN, hE, hS, hW). Peak slots are RG32F; all others RGBA32F.
     enum SimTextureSlot : int {
         TEX_STATE_A = 0,
         TEX_STATE_B = 1,
@@ -244,7 +245,7 @@ private:
         TEX_XFLUX_G = 6,
         TEX_YFLUX_G = 7,
 
-        // Peak history: (eta_max, h_at_eta_max, h_max, unused), ping-pong.
+        // RG32F peak history: (eta_max, h_max), ping-pong.
         TEX_PEAK_A  = 8,
         TEX_PEAK_B  = 9,
 
@@ -332,6 +333,7 @@ private:
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_cursorStaging;
     // staging textures
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psFullSizeStagingTexture;
+    Coercri::ComPtrWrapper<ID3D11Texture2D> m_psPeakStagingTexture; // RG32F, allocated on demand
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psGetStatsStagingTexture4, m_psGetStatsStagingTexture1;
 	Coercri::ComPtrWrapper<ID3D11Texture2D> st_psStagingTextureX[ST_MAX_CR_MATRIX_NUM_X];
 	Coercri::ComPtrWrapper<ID3D11Texture2D> st_psStagingTextureY[ST_MAX_CR_MATRIX_NUM_Y];

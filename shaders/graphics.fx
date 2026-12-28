@@ -100,8 +100,8 @@ Texture2D<float4> txGrid : register( t3 );
 
 Texture2D<float4> txWater : register( t1 );
 
-// Peak history: (eta_max, h_at_eta_max, h_max, unused).
-Texture2D<float4> txPeak : register( t4 );
+// RG32F peak history: (eta_max, h_max).
+Texture2D<float2> txPeak : register( t4 );
 
 
 // Constant Buffers
@@ -201,7 +201,7 @@ TERRAIN_PS_INPUT TerrainVertexShader( VS_INPUT input )
 	const int3 idx = int3(input.pos.x, input.pos.y, 0);
     const float B = txHeightfield.Load(idx).r;
     output.B = B;
-	output.maxFlowDepth = txPeak.Load(idx).b;
+	output.maxFlowDepth = txPeak.Load(idx).g;
 
     // lookup texture values at the input point
     const int3 tpos = int3(input.pos.x, input.pos.y, 0);

@@ -194,8 +194,8 @@ Texture2D<float4> txMetric : register( t18 );
 Texture2D<float4> txState : register( t0 );
 Texture2D<float4> txDXDYnew : register(t13); // SOON
 Texture2D<float4> txLocalTime : register(t16); // SOON
-// Peak history: (eta_max, h_at_eta_max, h_max, unused)
-Texture2D<float4> txPeak : register(t17);
+// RG32F peak history: (eta_max, h_max)
+Texture2D<float2> txPeak : register(t17);
 
 // .r = dU1_dt (for w)
 // .g = dU2_dt (for hu)
@@ -1504,45 +1504,41 @@ float4 PeakFullscreen(uint id : SV_VertexID) : SV_Position
 {
     return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0);
 }
-float4 PeakUpdate(float4 pos : SV_Position) : SV_Target
+float2 PeakUpdate(float4 pos : SV_Position) : SV_Target
 {
     const int3 idx = int3(int2(pos.xy), 0);
     const float w = txState.Load(idx).r;
     const float bed = txBottom.Load(idx).b;
     const float h = max(0.0f, w - bed);
     const float eta = (bed < seaLevel || h > 0.0f) ? w - seaLevel : 0.0f;
-    float4 peak = txPeak.Load(idx);
-    if (eta > peak.r) {
+    float2 peak = txPeak.Load(idx);
+    if (eta > peak.r)
         peak.r = eta;
-        peak.g = h;
-    }
-    peak.b = max(peak.b, h);
+    peak.g = max(peak.g, h);
     return peak;
 }
 
 // Moving-bottom runs must not treat newly subsided, dry terrain as eta.
-float4 PeakUpdateMovingBottom(float4 pos : SV_Position) : SV_Target
+float2 PeakUpdateMovingBottom(float4 pos : SV_Position) : SV_Target
 {
     const int3 idx = int3(int2(pos.xy), 0);
     const float w = txState.Load(idx).r;
     const float bed = txBottom.Load(idx).b;
     const float h = max(0.0f, w - bed);
-    float4 peak = txPeak.Load(idx);
+    float2 peak = txPeak.Load(idx);
     const float eta = w - seaLevel;
-    if (h > 0.0f && eta > peak.r) {
+    if (h > 0.0f && eta > peak.r)
         peak.r = eta;
-        peak.g = h;
-    }
-    peak.b = max(peak.b, h);
+    peak.g = max(peak.g, h);
     return peak;
 }
 
 // Manual terrain/tide edits restart inundation history but retain the wave peak.
-float4 PeakResetDepth(float4 pos : SV_Position) : SV_Target
+float2 PeakResetDepth(float4 pos : SV_Position) : SV_Target
 {
     const int3 idx = int3(int2(pos.xy), 0);
     const float h = max(0.0f, txState.Load(idx).r - txBottom.Load(idx).b);
-    return float4(txPeak.Load(idx).rg, h, 0.0f);
+    return float2(txPeak.Load(idx).r, h);
 }
 
 float4 CopyFromXxAndXy( VS_OUTPUT input ) : SV_Target

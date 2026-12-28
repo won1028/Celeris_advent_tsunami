@@ -145,18 +145,21 @@ conditions (e.g. periodic exchange or sponge damping).
   relative to still water (dry terrain is zero). The binary uses CELINI01,
   uint32 nx, ny, float32 time=0, then interleaved float32 eta and water depth.
 * [output.eta_max] enabled = true (default) writes cumulative signed maximum
-  eta and depth at that maximum as separate eta_max_t_*.bin and
-  eta_max_h_at_max_t_*.bin grids, with eta_max.index.csv identifying the
-  latest complete checkpoint. Each grid stores CELGRD01, uint32 nx, ny,
-  float64 snapshot time, then row-major float32 values in metres. The GPU
-  accumulation includes t=0 and every completed step, including boundary
-  effects and timed ruptures, regardless of log_step.
-  Simulation slots 8 and 9 hold ping-pong RGBA32F peak history: R = signed
-  eta_max, G = cell-center depth at that eta maximum, B = independent maximum
-  cell-center depth (h_max), A = unused. Peak tracking remains active even
-  when eta_max file output is disabled; maximum eta shading uses R, and
-  inundation shading/export uses B. Manual terrain/tide edits restart B
-  from the edited state while retaining R/G. Timed ruptures retain all history.
+  eta and independent maximum cell-center depth as separate eta_max_t_*.bin
+  and h_max_t_*.bin grids, with eta_max.index.csv identifying the latest
+  complete checkpoint (file and h_max_file columns). The previous
+  eta_max_h_at_max grid (depth at the maximum eta instant) is no longer
+  tracked or written. Each grid stores CELGRD01, uint32 nx, ny, float64
+  snapshot time, then row-major float32 values in metres. The GPU accumulation
+  includes t=0 and every completed step, including boundary effects and timed
+  ruptures, regardless of log_step.
+  Simulation slots 8 and 9 hold ping-pong RG32F peak history: R = signed
+  eta_max, G = independent maximum cell-center depth (h_max). Peak tracking
+  remains active even when eta_max file output is disabled; maximum eta shading
+  uses R, and inundation shading/export uses G. Manual terrain/tide edits
+  restart G from the edited state while retaining R. Timed ruptures retain
+  both histories. Peak readback uses a matching RG32F staging texture created
+  on demand.
   The files are independent of output.ranges and output.full; set enabled =
   false to disable file output. The old [max_eta] is no longer used.
   eta = w - still_water_elevation_m; cells above still water that are dry
@@ -167,8 +170,8 @@ conditions (e.g. periodic exchange or sponge damping).
   11-14 derivative history, 15-18 F/G star history, 19 reserved (unallocated),
   20 local spacing/depth data and 21 local time-step data. Terrain, bottom
   and metric remain separate resources. The slot numbers are not HLSL SRV
-  registers. All allocated simulation slots retain RGBA32F and existing
-  channel semantics.
+  registers. Peak slots use RG32F; all other allocated simulation slots
+  retain RGBA32F and their existing channel semantics.
 * [debug]: enabled = true saves startup_timing.csv alongside the case input,
   with stage start/end times, durations and total startup time. Existing
   reports are not overwritten. Defaults to false (loading window only);

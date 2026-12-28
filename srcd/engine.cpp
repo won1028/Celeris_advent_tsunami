@@ -863,6 +863,17 @@ namespace {
         }
     };
 
+    // RG32F peak readback has two floats per cell; do not use the RGBA state stride.
+    struct PeakGridView {
+        const void* data;
+        size_t rowPitch;
+        const float* cell(int i, int j) const
+        {
+            const char* row = static_cast<const char*>(data) + size_t(j)*rowPitch;
+            return reinterpret_cast<const float*>(row) + 2*i;
+        }
+    };
+
     std::string snapshotTimeTag(double time)
     {
         if (!std::isfinite(time) || time < 0)
@@ -1426,6 +1437,7 @@ ShallowWaterEngine::ShallowWaterEngine(ID3D11Device *device_,
 void ShallowWaterEngine::remesh(ResetType reset_type)
 {
     if (haveMaxWave || maxWaveDirty) dumpMaxWaveToFile();
+    m_psPeakStagingTexture.reset(nullptr);
     runPaths.clear();
     gaugeCsvStates.clear();
     maxWavePath.clear();
@@ -1531,14 +1543,37 @@ void ShallowWaterEngine::dumpBathymetryToFile()
     myfile.close();
 }
 
+// Peak readback needs a matching RG32F staging texture. Create it only when
+// output is requested, reuse it for checkpoints and manual inundation exports,
+// and release it after flushing the old run on remesh.
+ID3D11Texture2D* ShallowWaterEngine::peakStagingFor(ID3D11Texture2D* source)
+{
+    D3D11_TEXTURE2D_DESC desc;
+    source->GetDesc(&desc);
+    if (desc.Format != DXGI_FORMAT_R32G32_FLOAT)
+        throw std::runtime_error("Expected RG32F peak texture");
+    if (auto* staging = m_psPeakStagingTexture.get()) {
+        D3D11_TEXTURE2D_DESC stagingDesc;
+        staging->GetDesc(&stagingDesc);
+        if (stagingDesc.Width == desc.Width && stagingDesc.Height == desc.Height)
+            return staging;
+        m_psPeakStagingTexture.reset(nullptr);
+    }
+    CreateTexture(device, int(desc.Width), int(desc.Height), nullptr,
+                  DXGI_FORMAT_R32G32_FLOAT, true, m_psPeakStagingTexture, nullptr, nullptr);
+    return m_psPeakStagingTexture.get();
+}
+
 void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D11Texture2D *tex)
 {
  	const int nx = GetIntSetting("mesh_size_x");
 	const int ny = GetIntSetting("mesh_size_y");
 
-    // Read the B channel (h_max) of the active RGBA peak texture.
-    context->CopyResource(m_psFullSizeStagingTexture.get(), tex);
-    MapTexture m(*context, *m_psFullSizeStagingTexture.get());
+    // Read the G channel (h_max) of the active RG32F peak texture.
+    ID3D11Texture2D* staging = peakStagingFor(tex);
+    context->CopyResource(staging, tex);
+    MapTexture m(*context, *staging);
+    const PeakGridView grid{m.msr.pData, m.msr.RowPitch};
 
 
     const std::string stem = resultDirectory() + "/inundation_t_" + snapshotTimeTag(matrixOutputTime);
@@ -1557,9 +1592,7 @@ void ShallowWaterEngine::dumpInundationToFile(ID3D11DeviceContext *context, ID3D
 
 	for (int j = 2; j < ny + 2; ++j) {
 		for (int i = 2; i < nx + 2; ++i) {
-			const char *q = reinterpret_cast<const char*>(m.msr.pData) + j * m.msr.RowPitch;
-			const float *p = reinterpret_cast<const float*>(q) + 4*i;
-			myfile << p[2] << "\t" ;
+			myfile << grid.cell(i,j)[1] << "\t" ;
 		}
 		myfile << "\n";
 	}
@@ -1611,7 +1644,8 @@ void ShallowWaterEngine::updatePeak(int stateIndex, bool resetDepth)
     context->ClearState();
     // No full-grid copy: the written texture becomes the next read texture.
     std::swap(peak_index, peak_scratch_index);
-    if (!resetDepth && initSetting.saveMaxWave) maxWaveDirty=true;
+    // A manual depth reset also changes the exported h_max channel.
+    if (initSetting.saveMaxWave) maxWaveDirty=true;
 }
 
 void ShallowWaterEngine::writeMaxWaveCheckpoint()
@@ -1620,11 +1654,15 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
     D3D11_TEXTURE2D_DESC desc;
     peaks->GetDesc(&desc);
     const GridOutputExtent extent(int(desc.Width) - 4, int(desc.Height) - 4);
+    const auto etaStem = resultDirectory()+"/eta_max";
     const auto base = maxWaveBase();
+    const auto depthBase = resultDirectory()+"/h_max"+base.substr(etaStem.size());
     const auto tag = "_t_" + snapshotTimeTag(matrixOutputTime) + ".bin";
-    const auto depthEnding = "_h_at_max" + tag;
-    const auto snapshot = reserveGroup(base,{tag,depthEnding});
-    const std::string nextMax = snapshot+tag, nextDepth = snapshot+depthEnding;
+    const auto paths = reservePaths([&](unsigned suffix) {
+        return std::vector<std::string>{numberedStem(base,suffix)+tag,
+                                        numberedStem(depthBase,suffix)+tag};
+    });
+    const std::string nextMax = paths[0], nextDepth = paths[1];
     try {
         PendingOutput peakFile(nextMax), depthFile(nextDepth), indexFile(base+".index.csv");
         std::ofstream peak(peakFile.temp,std::ios::binary|std::ios::trunc);
@@ -1632,16 +1670,17 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
         if (!peak || !depth) throw std::runtime_error("Cannot open maximum grid output");
         writeGridHeader(peak,extent.nx,extent.ny,matrixOutputTime);
         writeGridHeader(depth,extent.nx,extent.ny,matrixOutputTime);
-        context->CopyResource(m_psFullSizeStagingTexture.get(), peaks);
+        ID3D11Texture2D* staging = peakStagingFor(peaks);
+        context->CopyResource(staging, peaks);
         {
-            MapTexture map(*context, *m_psFullSizeStagingTexture);
-            const OutputGridView grid{map.msr.pData,map.msr.RowPitch};
+            MapTexture map(*context, *staging);
+            const PeakGridView grid{map.msr.pData,map.msr.RowPitch};
             std::vector<float> etaRow(extent.nx), depthRow(extent.nx);
             for (int j=0; j<extent.ny; ++j) {
                 const float* src = grid.cell(extent.offset,j+extent.offset);
                 for (int i=0; i<extent.nx; ++i) {
-                    etaRow[i] = src[4*i];
-                    depthRow[i] = src[4*i+1];
+                    etaRow[i] = src[2*i];
+                    depthRow[i] = src[2*i+1];
                 }
                 writeFloatRow(peak,etaRow);
                 writeFloatRow(depth,depthRow);
@@ -1652,7 +1691,7 @@ void ShallowWaterEngine::writeMaxWaveCheckpoint()
         // Index identifies the current complete cumulative checkpoint.
         std::ofstream index(indexFile.temp,std::ios::trunc);
         index.imbue(std::locale::classic());
-        index << "time,timestep,file,nx,ny,h_file,snapshot_time\n";
+        index << "time,timestep,file,nx,ny,h_max_file,snapshot_time\n";
         index << std::setprecision(17) << total_time << ',' << timestep_count-1 << ','
               << csvField(nextMax) << ',' << extent.nx << ',' << extent.ny << ','
               << csvField(nextDepth) << ',' << matrixOutputTime << '\n';
@@ -4441,11 +4480,13 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 
     for (int i = 0; i < NUM_OF_TEXTURES; ++i) {
         if (i == TEX_RESERVED) continue; // Leave the reserved slot unallocated.
+        const DXGI_FORMAT format = (i == TEX_PEAK_A || i == TEX_PEAK_B)
+            ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
         CreateTexture(device,
                       nx + 4,
                       ny + 4,
                       (i == TEX_STATE_A || i == TEX_STATE_B) ? &sd : 0,
-                      DXGI_FORMAT_R32G32B32A32_FLOAT,
+                      format,
                       false,
                       m_psSimTexture[i],
                       &m_psSimTextureView[i],
@@ -4453,8 +4494,10 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     }
 
     // The first two textures already contain the actual initial state.
-    // Seed the active peak from t=0 (including signed lows). Every update
-    // overwrites the entire scratch texture, so it needs no initialization.
+    // Seed the active RG32F peak from t=0 (including signed lows). State
+    // textures are already uploaded, so compact the CPU buffer in place:
+    // the forward loop writes only to the current or an earlier state cell.
+    // Every peak update overwrites the entire scratch texture.
     progress.next("Initializing peak tracking...");
     peak_index = TEX_PEAK_A;
     peak_scratch_index = TEX_PEAK_B;
@@ -4462,13 +4505,12 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
         const size_t cell=size_t(j)*(nx+4)+i;
         const float w=ic[4*cell], bed=g_bottom[cell].BA;
         const float h=std::max(0.0f,w-bed);
-        ic[4*cell]=outputEta(w,bed);
-        ic[4*cell+1]=h;
-        ic[4*cell+2]=h;
-        ic[4*cell+3]=0.0f;
+        ic[2*cell]=outputEta(w,bed);
+        ic[2*cell+1]=h;
     }
+    const UINT peakRowPitch=(nx+4)*2*sizeof(float);
     context->UpdateSubresource(m_psSimTexture[peak_index].get(),0,nullptr,
-                               &ic[0],sd.SysMemPitch,0);
+                               &ic[0],peakRowPitch,0);
     maxWaveDirty=initSetting.saveMaxWave;
 
 	if (initSetting.isBoussinesq) { // jewon removeing SRV RTV for boussinesq shaders

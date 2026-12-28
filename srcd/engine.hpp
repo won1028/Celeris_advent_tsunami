@@ -234,38 +234,38 @@ private:
     // State A/B ping-pong between (w, hu, hv, unused) and reconstructed
     // face depth H (hN, hE, hS, hW). All allocated slots remain RGBA32F.
     enum SimTextureSlot : int {
-        TEX_STATE_A          = 0,
-        TEX_STATE_B          = 1,
-        TEX_U                = 2,
-        TEX_V                = 3,
+        TEX_STATE_A = 0,
+        TEX_STATE_B = 1,
+        TEX_U       = 2,
+        TEX_V       = 3,
 
-        TEX_XFLUX            = 4,
-        TEX_YFLUX            = 5,
-        TEX_XFLUX_G          = 6,
-        TEX_YFLUX_G          = 7,
+        TEX_XFLUX   = 4,
+        TEX_YFLUX   = 5,
+        TEX_XFLUX_G = 6,
+        TEX_YFLUX_G = 7,
 
         // Peak history: (eta_max, h_at_eta_max, h_max, unused), ping-pong.
-        TEX_PEAK_A           = 8,
-        TEX_PEAK_B           = 9,
+        TEX_PEAK_A  = 8,
+        TEX_PEAK_B  = 9,
 
         // Predictor input state and rotating derivative history.
-        TEX_CURRENT_STATE    = 10,
-        TEX_GRAD_OLD         = 11,
-        TEX_GRAD_OLD_OLD     = 12,
-        TEX_GRAD_SCRATCH     = 13,
-        TEX_GRAD_PREDICTED   = 14,
+        TEX_CURRENT_STATE   = 10,
+        TEX_GRAD_OLD        = 11,
+        TEX_GRAD_OLD_OLD    = 12,
+        TEX_GRAD_SCRATCH    = 13,
+        TEX_GRAD_PREDICTED  = 14,
 
         // F/G star history (F*, G*, unused, time).
-        TEX_FG_OLD           = 15,
-        TEX_FG_OLD_OLD       = 16,
-        TEX_FG_SCRATCH       = 17,
-        TEX_FG_PREDICTED     = 18,
+        TEX_FG_OLD          = 15,
+        TEX_FG_OLD_OLD      = 16,
+        TEX_FG_SCRATCH      = 17,
+        TEX_FG_PREDICTED    = 18,
 
-        TEX_RESERVED         = 19, // Not allocated.
+        TEX_RESERVED        = 19, // Not allocated.
 
-        TEX_DXDY_NEW         = 20,
-        TEX_LOCAL_DT         = 21,
-        NUM_OF_TEXTURES      = 22  // Slot count; 21 allocated.
+        TEX_DXDY_NEW        = 20,
+        TEX_LOCAL_DT        = 21,
+        NUM_OF_TEXTURES     = 22  // Slot count; 21 allocated.
     };
 
     // Preserve the existing two-slot state cycle without hard-coded indices.

@@ -200,6 +200,9 @@ Texture2D<float4> txState : register( t0 );
 static const int MASK_WET   = -1;
 static const int MASK_FRONT =  0;
 static const int MASK_DRY   =  1;
+// Maximum vector Froude number at wet/dry reconstructed faces.
+// Tune this value for cases with physically supercritical inundation.
+static const float FR_FACE_MAX = 1.0f;
 Texture2D<float4> txDXDYnew : register(t13); // SOON
 Texture2D<float4> txLocalTime : register(t16); // SOON
 // RG32F peak history: (eta_max, h_max)
@@ -536,6 +539,23 @@ void CalcUV2(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
 	}
 }
 
+// Limit the velocity vector using the actual nonnegative reconstructed depth.
+// Fr^2 = (u^2 + v^2) / (g*h); compare the squared quantities instead of
+// constructing Fr or dividing by h again. The same factor preserves direction.
+void LimitFaceFroude(float h, inout float u, inout float v)
+{
+    const float speedSquared = u * u + v * v;
+    const float maxSpeedSquared = (FR_FACE_MAX * FR_FACE_MAX) * g * h;
+
+    [branch]
+    if (speedSquared > maxSpeedSquared)
+    {
+        const float scale = sqrt(maxSpeedSquared / speedSquared);
+        u *= scale;
+        v *= scale;
+    }
+}
+
 float CalcUV_Scalar(float h, float hu, float hv, out float u, out float v)
 {
     const float h2 = h * h;
@@ -594,7 +614,7 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
     const int3 idx = int3(input.tex_idx.x, input.tex_idx.y, 0);
 
-    // in = {w, hu, hv, wet/dry mask} (cell average); alpha is diagnostic only
+    // in = {w, hu, hv, wet/dry mask} (cell average)
 	const float4 in_here = txState.Load(idx);
 	const float4 in_south = txState.Load(idx + int3(0, -1, 0));
 	const float4 in_north = txState.Load(idx + int3(0, 1, 0));
@@ -763,7 +783,29 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 
 	output.h = h;
 
-	CalcUV2(output.h, hu, hv, output.u, output.v); // SOON
+	CalcUV2(output.h, hu, hv, output.u, output.v);
+
+    // A front/dry cell can have reconstructed wet faces even on its wet
+    // side. Limit all its face states, not just the face adjacent to a dry cell.
+    // Also handle a partial or dry face created by CorrectW_rev inside an
+    // otherwise wet stencil; in that case limit the corresponding axis only.
+    // Keep the existing shallow-depth velocity cutoff and never change h,
+    // the cell-average state, or the local wet length.
+    const bool limitFront = in_here.a != (float)MASK_WET;
+
+    [branch]
+    if (limitFront || mod != 1 || min(h.g, h.a) <= 0.0f)
+    {
+        LimitFaceFroude(h.g, output.u.g, output.v.g);
+        LimitFaceFroude(h.a, output.u.a, output.v.a);
+    }
+
+    [branch]
+    if (limitFront || mod2 != 1 || min(h.r, h.b) <= 0.0f)
+    {
+        LimitFaceFroude(h.r, output.u.r, output.v.r);
+        LimitFaceFroude(h.b, output.u.b, output.v.b);
+    }
 
 	output.dxdynew = float4(dx_local_sph, dy_local, 0.5f * (h.g + h.a) * dx_local_sph / dx_global_sph, 0.5f * (h.r + h.b) * dy_local / dy_global); // dxnew, dynew, hx, hy
 	return output;

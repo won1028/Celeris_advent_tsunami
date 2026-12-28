@@ -863,7 +863,7 @@ void UpdateTerrainHeightfield(bool sourceReady){
     progress.next("Building spherical metric and Coriolis fields...");
     // 6) fill metric entries
     for (int j = 0; j < ny + 4; ++j) {
-        MetricEntry& m = g_metric[j * pitch + i];
+        MetricEntry& m = g_metric[j];
 
         // Cartesian grid switch:
         // - dx_global_sph = coslat * dx_global -> dx_global
@@ -910,7 +910,6 @@ void UpdateTerrainHeightfield(bool sourceReady){
             m.tanlat   = 0.0f;
             m.coriolis = 0.0f;
         }
-    }
     }
 
     progress.next("Building terrain heightfield and bed gradients...");

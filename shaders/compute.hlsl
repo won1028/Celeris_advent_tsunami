@@ -199,7 +199,7 @@ float4 LoadMetric(int row)
 Texture2D<float4> txState : register( t0 );
 static const float STATE_FR_DRY = -2.0f;
 static const float STATE_FR_WET = -1.0f;
-static const float STATE_FR_MIN_DEPTH = 1.0e-6f;
+static const float STATE_FR_EPS = 1.0e-6f;
 Texture2D<float4> txDXDYnew : register(t13); // SOON
 Texture2D<float4> txLocalTime : register(t16); // SOON
 // RG32F peak history: (eta_max, h_max)
@@ -1538,10 +1538,10 @@ float StateFrValue(int3 idx, float4 state, float h)
         }
         else
         {
-            const float safeDepth = max(h, STATE_FR_MIN_DEPTH);
+            const float Fr_Epsilon = max(h, STATE_FR_EPS);
 
             result = length(state.gb)
-                   / (safeDepth * sqrt(g * safeDepth));
+                   / (Fr_Epsilon * sqrt(g * Fr_Epsilon));
         }
     }
 
@@ -2248,7 +2248,7 @@ GET_STATS_OUTPUT GetStats( VS_OUTPUT input )
             max_u2v2 = max(max_u2v2, u2v2);
             max_h = max(max_h, h);
 
-			const float seclat = txMetric.Load(idx2).g;
+			const float seclat = txMetric.Load(idx2.y).g;
 			const float one_over_dx_sph = abs(seclat) * one_over_dx;
 
 			max_cfl = max(max_cfl, (abs(u) + c) * one_over_dx_sph);

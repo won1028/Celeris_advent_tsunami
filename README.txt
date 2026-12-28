@@ -151,7 +151,7 @@ conditions (e.g. periodic exchange or sponge damping).
   float64 snapshot time, then row-major float32 values in metres. The GPU
   accumulation includes t=0 and every completed step, including boundary
   effects and timed ruptures, regardless of log_step.
-  Simulation slots 19 and 21 hold ping-pong RGBA32F peak history: R = signed
+  Simulation slots 8 and 9 hold ping-pong RGBA32F peak history: R = signed
   eta_max, G = cell-center depth at that eta maximum, B = independent maximum
   cell-center depth (h_max), A = unused. Peak tracking remains active even
   when eta_max file output is disabled; maximum eta shading uses R, and
@@ -161,6 +161,14 @@ conditions (e.g. periodic exchange or sponge damping).
   false to disable file output. The old [max_eta] is no longer used.
   eta = w - still_water_elevation_m; cells above still water that are dry
   have zero eta, not the elevation of the land.
+  Internal simulation texture slots are named by SimTextureSlot (engine.hpp):
+  0-1 state/H ping-pong, 2-3 reconstructed U/V, 4-7 advective and
+  gravitational X/Y fluxes, 8-9 peak ping-pong, 10 current predictor state,
+  11-14 derivative history, 15-18 F/G star history, 19 reserved (unallocated),
+  20 local spacing/depth data and 21 local time-step data. Terrain, bottom
+  and metric remain separate resources. The slot numbers are not HLSL SRV
+  registers. All allocated simulation slots retain RGBA32F and existing
+  channel semantics.
 * [debug]: enabled = true saves startup_timing.csv alongside the case input,
   with stage start/end times, durations and total startup time. Existing
   reports are not overwritten. Defaults to false (loading window only);

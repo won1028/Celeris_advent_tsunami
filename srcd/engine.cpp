@@ -1389,9 +1389,9 @@ void ShallowWaterEngine::applyDueRuptures(double time,int stateIndex)
     context->PSSetShaderResources(0,3,inputs);
     // The other ping-pong slot is scratch after the completed step. Bootstrap
     // regenerates its reconstructed state before the next flux evaluation.
-    drawFaultPass(context,nx+4,ny+4,faultVertex.get(),faultApply.get(),m_psSimRenderTargetView[1-stateIndex].get());
+    drawFaultPass(context,nx+4,ny+4,faultVertex.get(),faultApply.get(),m_psSimRenderTargetView[otherStateSlot(stateIndex)].get());
     context->ClearState();
-    context->CopyResource(m_psSimTexture[stateIndex].get(),m_psSimTexture[1-stateIndex].get());
+    context->CopyResource(m_psSimTexture[stateIndex].get(),m_psSimTexture[otherStateSlot(stateIndex)].get());
     if (deformBottom) {
         uploadRuptureTerrain();
         if (initSetting.isBoussinesq) createTridiagonalCoefTextures();
@@ -1836,7 +1836,7 @@ void ShallowWaterEngine::timestep()
 
     ID3D11ShaderResourceView * bottom_tex = m_psBottomTextureView.get();
 	ID3D11ShaderResourceView * metric_tex = m_psMetricTextureView.get(); // jewon
-    ID3D11ShaderResourceView * new_state_or_h_tex = m_psSimTextureView[1 - sim_idx].get();
+    ID3D11ShaderResourceView * new_state_or_h_tex = m_psSimTextureView[otherStateSlot(sim_idx)].get();
 	ID3D11ShaderResourceView * old_state_tex = m_psSimTextureView[sim_idx].get();
 	ID3D11ShaderResourceView * old_gradients_tex = m_psSimTextureView[old_index].get();
 	ID3D11ShaderResourceView * old_old_gradients_tex = m_psSimTextureView[old_old_index].get();
@@ -1847,16 +1847,16 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView * F_G_star_scratch_gradients_tex = m_psSimTextureView[F_G_star_scratch_index].get();
 	ID3D11ShaderResourceView * F_G_star_predicted_gradients_tex = m_psSimTextureView[F_G_star_predicted_index].get();
 	ID3D11ShaderResourceView * st_RHS_tex = st_psRHSTextureView.get();
-	ID3D11ShaderResourceView * u_tex = m_psSimTextureView[2].get();
-    ID3D11ShaderResourceView * v_tex = m_psSimTextureView[3].get();
-    ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[4].get();
-    ID3D11ShaderResourceView * yflux_tex = m_psSimTextureView[5].get();
-	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[15].get();
-	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[16].get();
-	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[17].get();
-	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[18].get();
+	ID3D11ShaderResourceView * u_tex = m_psSimTextureView[TEX_U].get();
+    ID3D11ShaderResourceView * v_tex = m_psSimTextureView[TEX_V].get();
+    ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[TEX_XFLUX].get();
+    ID3D11ShaderResourceView * yflux_tex = m_psSimTextureView[TEX_YFLUX].get();
+	ID3D11ShaderResourceView * dxdynew_tex = m_psSimTextureView[TEX_DXDY_NEW].get();
+	ID3D11ShaderResourceView* xfluxG_tex = m_psSimTextureView[TEX_XFLUX_G].get();
+	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[TEX_YFLUX_G].get();
+	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[TEX_LOCAL_DT].get();
 
-	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[1 - sim_idx].get();
+	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[otherStateSlot(sim_idx)].get();
 	ID3D11RenderTargetView * old_state_or_h_target = m_psSimRenderTargetView[sim_idx].get();
     ID3D11RenderTargetView * old_gradients_target = m_psSimRenderTargetView[old_index].get();
 	ID3D11RenderTargetView * old_old_gradients_target = m_psSimRenderTargetView[old_old_index].get();
@@ -1867,14 +1867,14 @@ void ShallowWaterEngine::timestep()
     ID3D11RenderTargetView * F_G_star_scratch_gradients_target = m_psSimRenderTargetView[F_G_star_scratch_index].get();
 	ID3D11RenderTargetView * F_G_star_predicted_gradients_target = m_psSimRenderTargetView[F_G_star_predicted_index].get();
 	ID3D11RenderTargetView * st_RHS_target = st_psRHSRenderTargetView.get();
-    ID3D11RenderTargetView * u_target = m_psSimRenderTargetView[2].get();
-    ID3D11RenderTargetView * v_target = m_psSimRenderTargetView[3].get();
-    ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
-    ID3D11RenderTargetView * yflux_target = m_psSimRenderTargetView[5].get();
-	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[15].get();
-	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[16].get();
-	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[17].get();
-	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[18].get();
+    ID3D11RenderTargetView * u_target = m_psSimRenderTargetView[TEX_U].get();
+    ID3D11RenderTargetView * v_target = m_psSimRenderTargetView[TEX_V].get();
+    ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
+    ID3D11RenderTargetView * yflux_target = m_psSimRenderTargetView[TEX_YFLUX].get();
+	ID3D11RenderTargetView * dxdynew_target = m_psSimRenderTargetView[TEX_DXDY_NEW].get();
+	ID3D11RenderTargetView* xfluxG_target = m_psSimRenderTargetView[TEX_XFLUX_G].get();
+	ID3D11RenderTargetView* yfluxG_target = m_psSimRenderTargetView[TEX_YFLUX_G].get();
+	ID3D11RenderTargetView* dt_local_target = m_psSimRenderTargetView[TEX_LOCAL_DT].get();
 
     // Common Settings
 
@@ -1915,10 +1915,10 @@ void ShallowWaterEngine::timestep()
         // Pass 1
         // read: old_state; bottom
         // write: h, u, v, dxdynew
-		// context->CopyResource(m_psSimTexture[16].get(),
+		// context->CopyResource(m_psSimTexture[TEX_XFLUX_G].get(),
 		// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
 		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
-		context->ClearRenderTargetView(m_psSimRenderTargetView[15].get(), clear0);
+		context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_DXDY_NEW].get(), clear0);
 
         vert_buf = m_psSimVertexBuffer11.get();
         context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -1941,19 +1941,19 @@ void ShallowWaterEngine::timestep()
     // write: xflux, yflux, gravitational fluxes
 
 	// xflux and yflux are used as scratch texture elsewhere. Here we reset them to (0,0,0,0). Note that D1x[0] and D1y[0] are never used in this code, so they are all (0,0,0,0).
-	// context->CopyResource(m_psSimTexture[4].get(),
+	// context->CopyResource(m_psSimTexture[TEX_XFLUX].get(),
 	// 					  st_psTriDigTexture_D1x[0].get());
-	// context->CopyResource(m_psSimTexture[5].get(),
+	// context->CopyResource(m_psSimTexture[TEX_YFLUX].get(),
 	// 					  st_psTriDigTexture_D1y[0].get());
-	// context->CopyResource(m_psSimTexture[17].get(),
+	// context->CopyResource(m_psSimTexture[TEX_YFLUX_G].get(),
 	// 					  st_psTriDigTexture_D1x[0].get());
-	// context->CopyResource(m_psSimTexture[18].get(),
+	// context->CopyResource(m_psSimTexture[TEX_LOCAL_DT].get(),
 	// 				      st_psTriDigTexture_D1y[0].get());
 	const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
-	context->ClearRenderTargetView(m_psSimRenderTargetView[4].get(), clear0);
-	context->ClearRenderTargetView(m_psSimRenderTargetView[5].get(), clear0);
-	context->ClearRenderTargetView(m_psSimRenderTargetView[16].get(), clear0);
-	context->ClearRenderTargetView(m_psSimRenderTargetView[17].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_XFLUX].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_YFLUX].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_XFLUX_G].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_YFLUX_G].get(), clear0);
 
     vert_buf = m_psSimVertexBuffer10.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -1975,7 +1975,7 @@ void ShallowWaterEngine::timestep()
 	// read: w, B, xflux, yflux, dxdynew(hx,hy,dx,dy)
 	// write: dtx, dty
 
-	context->ClearRenderTargetView(m_psSimRenderTargetView[18].get(), clear0);
+	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_LOCAL_DT].get(), clear0);
 
 	vert_buf = m_psSimVertexBuffer10.get();
 	context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -2000,8 +2000,8 @@ void ShallowWaterEngine::timestep()
     // write: new_state
 
 	// reset new_state_or_h to zero
-	// context->CopyResource(m_psSimTexture[1-sim_idx].get(), st_psTriDigTexture_D1x[0].get()); //st_psTriDigTexture_D1x is all zeros!!!
-	context->ClearRenderTargetView(m_psSimRenderTargetView[1 - sim_idx].get(), clear0);
+	// context->CopyResource(m_psSimTexture[otherStateSlot(sim_idx)].get(), st_psTriDigTexture_D1x[0].get()); //st_psTriDigTexture_D1x is all zeros!!!
+	context->ClearRenderTargetView(m_psSimRenderTargetView[otherStateSlot(sim_idx)].get(), clear0);
 
 	vert_buf = m_psSimVertexBuffer00.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -2053,7 +2053,7 @@ void ShallowWaterEngine::timestep()
 	{
 		context->PSSetShaderResources(10, 1, &predicted_gradients_tex);
 		context->PSSetShaderResources(11, 1, &F_G_star_predicted_gradients_tex);
-		ID3D11ShaderResourceView * current_state = m_psSimTextureView[CURRENT_STATE].get();
+		ID3D11ShaderResourceView * current_state = m_psSimTextureView[TEX_CURRENT_STATE].get();
 		context->PSSetShaderResources(12, 1, &current_state);
 	}
 
@@ -2065,7 +2065,7 @@ void ShallowWaterEngine::timestep()
 		context->CopyResource(m_psSimTexture[F_G_star_predicted_index].get(),
 							  m_psSimTexture[F_G_star_scratch_index].get());
 
-		context->CopyResource(m_psSimTexture[CURRENT_STATE].get(),
+		context->CopyResource(m_psSimTexture[TEX_CURRENT_STATE].get(),
 							  m_psSimTexture[sim_idx].get());
 	}
 
@@ -2170,7 +2170,7 @@ void ShallowWaterEngine::timestep()
 			D1x_tex = st_psTriDigTextureView_D1x[i].get();
 		}
 		else{
-			D1x_tex = m_psSimTextureView[1 - sim_idx].get();
+			D1x_tex = m_psSimTextureView[otherStateSlot(sim_idx)].get();
 		}
 
 		Xx_tex = st_psTriDigTextureView_D1xCopy[i+1].get(); // this is i+1, because we pass the Xx from the previous step as the resource.
@@ -2214,7 +2214,7 @@ void ShallowWaterEngine::timestep()
 			D1y_tex = st_psTriDigTextureView_D1y[i].get();
 		}
 		else{
-			D1y_tex = m_psSimTextureView[1 - sim_idx].get();
+			D1y_tex = m_psSimTextureView[otherStateSlot(sim_idx)].get();
 		}
 
 		Xy_tex = st_psTriDigTextureView_D1yCopy[i+1].get(); // this is i+1, because we pass the Xy from the previous step as the resource.
@@ -2239,7 +2239,7 @@ void ShallowWaterEngine::timestep()
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
 
 	context->CopyResource(st_psRHSTexture.get(),
-						  m_psSimTexture[1 - sim_idx].get());  // new_state_or_h. We can not set the target and the resource to new_state_or_h at the same time. Here I make a copy.
+						  m_psSimTexture[otherStateSlot(sim_idx)].get());  // new_state_or_h. We can not set the target and the resource to new_state_or_h at the same time. Here I make a copy.
 	context->OMSetRenderTargets(2, &p3_tgt[0], 0);  //this is the p3_tgt, defined before. p3_tgt[] = { new_state_or_h_target, 0 }
     context->PSSetShader(st_psCopyFromXxandXyPixelShader.get(), 0, 0);
 	context->PSSetShaderResources(0, 1, &st_RHS_tex);
@@ -2383,7 +2383,7 @@ void ShallowWaterEngine::timestep()
 		src_box.bottom = ny + 4;
 		src_box.left = nx+4 - boundaryStripWidth(initSetting.eastBoundary);
 		src_box.right = nx+4;
-		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, nx+4 - boundaryStripWidth(initSetting.eastBoundary), 0, 0, m_psSimTexture[4].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, nx+4 - boundaryStripWidth(initSetting.eastBoundary), 0, 0, m_psSimTexture[TEX_XFLUX].get(), 0, &src_box);
 	}
 
 	//north
@@ -2405,7 +2405,7 @@ void ShallowWaterEngine::timestep()
 		src_box.right = nx + 4;
 		src_box.top = ny+4 - boundaryStripWidth(initSetting.northBoundary);
 		src_box.bottom = ny+4;
-		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, 0, ny+4 - boundaryStripWidth(initSetting.northBoundary) , 0, m_psSimTexture[4].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, 0, ny+4 - boundaryStripWidth(initSetting.northBoundary) , 0, m_psSimTexture[TEX_XFLUX].get(), 0, &src_box);
 	}
 
 	//west
@@ -2427,7 +2427,7 @@ void ShallowWaterEngine::timestep()
 		src_box.right = boundaryStripWidth(initSetting.westBoundary);
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
-		context->CopySubresourceRegion(m_psSimTexture[1-sim_idx].get(), 0, 0, 0, 0, m_psSimTexture[4].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, 0, 0, 0, m_psSimTexture[TEX_XFLUX].get(), 0, &src_box);
  	}
 
 	//south
@@ -2449,12 +2449,12 @@ void ShallowWaterEngine::timestep()
 		src_box.right = nx + 4;
 		src_box.top = 0;
 		src_box.bottom = boundaryStripWidth(initSetting.southBoundary);
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(),
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(),
 									   0,  // subresource
 									   0,  // dest x
 									   0,   // dest y
 									   0,  // dest z
-									   m_psSimTexture[4].get(),  // xflux tex
+									   m_psSimTexture[TEX_XFLUX].get(),  // xflux tex
 									   0, // subresource
 									   &src_box);
 	}
@@ -2466,9 +2466,9 @@ void ShallowWaterEngine::timestep()
     context->PSSetShaderResources(0, 1, &pNULL);
 
     context->PSSetConstantBuffers(0, 1, &cst_buf);
-	// context->CopyResource(m_psSimTexture[16].get(),
+	// context->CopyResource(m_psSimTexture[TEX_XFLUX_G].get(),
 	// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
-	context->ClearRenderTargetView(m_psSimRenderTargetView[15].get(), clear0); // jewon boussinesq
+	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_DXDY_NEW].get(), clear0); // jewon boussinesq
 
     vert_buf = m_psSimVertexBuffer11.get();
     context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
@@ -2515,8 +2515,8 @@ void ShallowWaterEngine::timestep()
 	{
         const float stepEnd = total_time + current_timestep;
         matrixOutputTime += double(current_timestep);
-        applyDueRuptures(stepEnd,1-sim_idx);
-        updatePeak(1-sim_idx);
+        applyDueRuptures(stepEnd,otherStateSlot(sim_idx));
+        updatePeak(otherStateSlot(sim_idx));
 		//// Dumping to file ////
 		const bool gaugesDue = initSetting.doLog && timestep_count % initSetting.logStep == 0;
         const bool domainDue = initSetting.fullDomainLog && timestep_count % initSetting.fullDomainStep == 0;
@@ -2525,12 +2525,12 @@ void ShallowWaterEngine::timestep()
         const bool sharedAxisDue = !initSetting.sharedTimePrefix.empty() &&
                                    timestep_count % initSetting.rangeLogStep == 0;
         if (gaugesDue || domainDue || rangesDue || sharedAxisDue) {
-			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[1-sim_idx].get(), m_gaugeStaging.get(), nx, ny, stepEnd, matrixOutputTime, timestep_count, gaugesDue, domainDue, rangesDue, sharedAxisDue);
+			st_DumpToFile(context, m_psFullSizeStagingTexture.get(), m_psSimTexture[otherStateSlot(sim_idx)].get(), m_gaugeStaging.get(), nx, ny, stepEnd, matrixOutputTime, timestep_count, gaugesDue, domainDue, rangesDue, sharedAxisDue);
 			//myfile.close();
 		}
         if (!initSetting.tomlCase && initSetting.interactiveGaugeCount > 0 &&
             timestep_count % std::max(1, initSetting.logStep) == 0)
-            recordGaugeSnapshot(m_psSimTexture[1-sim_idx].get(), stepEnd, timestep_count);
+            recordGaugeSnapshot(m_psSimTexture[otherStateSlot(sim_idx)].get(), stepEnd, timestep_count);
 		timestep_count++;
 		/*
 		context->CopyResource(m_psSimTexture[old_index].get(),
@@ -2557,7 +2557,7 @@ void ShallowWaterEngine::timestep()
 		total_time += current_timestep;
 	}
 	// Swap buffers.
-	sim_idx = 1 - sim_idx;
+	sim_idx = otherStateSlot(sim_idx);
     if (maxWaveDirty && (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000)) {
         writeMaxWaveCheckpoint();
     }
@@ -2602,8 +2602,8 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
     ID3D11ShaderResourceView * bottom_tex = m_psBottomTextureView.get();
     ID3D11ShaderResourceView * old_state_tex = m_psSimTextureView[sim_idx].get();
 	ID3D11ShaderResourceView * metric_tex = m_psMetricTextureView.get();
-    ID3D11RenderTargetView * render_targets[] = { m_psSimRenderTargetView[4].get(),     // xflux texture
-                                                  m_psSimRenderTargetView[5].get(),     // yflux texture
+    ID3D11RenderTargetView * render_targets[] = { m_psSimRenderTargetView[TEX_XFLUX].get(),     // xflux texture
+                                                  m_psSimRenderTargetView[TEX_YFLUX].get(),     // yflux texture
                                                   m_psGetStatsRenderTargetView.get() }; // dedicated R32_FLOAT texture
     context->ClearState();
 
@@ -2661,7 +2661,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
                                    0,
                                    0,
                                    0,
-                                   m_psSimTexture[4].get(),
+                                   m_psSimTexture[TEX_XFLUX].get(),
                                    0,
                                    &src_box);
 
@@ -2670,7 +2670,7 @@ void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
                                    nx/4,
                                    0,
                                    0,
-                                   m_psSimTexture[5].get(),
+                                   m_psSimTexture[TEX_YFLUX].get(),
                                    0,
                                    &src_box);
 
@@ -2859,9 +2859,9 @@ void ShallowWaterEngine::setMinMaxSetting() {
 	context->PSSetShaderResources(1, 1, &bottom_tex);
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
-	context->CopyResource(m_psSimTexture[4].get(),
+	context->CopyResource(m_psSimTexture[TEX_XFLUX].get(),
 						  st_psTriDigTexture_D1x[0].get());
-	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
+	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
@@ -2902,7 +2902,7 @@ void ShallowWaterEngine::setMinMaxSetting() {
 			ID3D11RenderTargetView * _tgt[] = {next_target,0}; //CHECKME
 			context->OMSetRenderTargets(2, &_tgt[0], 0);
 
-			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[4].get() : st_psTriDigTextureView_D1x[i-1].get());
+			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[TEX_XFLUX].get() : st_psTriDigTextureView_D1x[i-1].get());
 			context->PSSetShaderResources(0, 1, &last_tex); // not to conflict with bottom texture
 
 			vert_buf = st_psCyclicReductionX_VertexBuffer[i].get();
@@ -2920,7 +2920,7 @@ void ShallowWaterEngine::setMinMaxSetting() {
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
 
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box);
 	}
 }
 
@@ -2987,9 +2987,9 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 	context->PSSetShaderResources(1, 1, &bottom_tex);
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
-	context->CopyResource(m_psSimTexture[4].get(),
+	context->CopyResource(m_psSimTexture[TEX_XFLUX].get(),
 						  st_psTriDigTexture_D1x[0].get());
-	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
+	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
@@ -3029,7 +3029,7 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 			ID3D11RenderTargetView * _tgt[] = {next_target,0}; //CHECKME
 			context->OMSetRenderTargets(2, &_tgt[0], 0);
 
-			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[4].get() : st_psTriDigTextureView_D1x[i-1].get());
+			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[TEX_XFLUX].get() : st_psTriDigTextureView_D1x[i-1].get());
 			context->PSSetShaderResources(0, 1, &last_tex); // not to conflict with bottom texture
 
 			vert_buf = st_psCyclicReductionX_VertexBuffer[i].get();
@@ -3047,7 +3047,7 @@ void ShallowWaterEngine::eastIrregularBoundary(){
 		src_box.top = 0;
 		src_box.bottom = ny + 4;
 
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, col, 0, 0, st_psTriDigTexture_D1x[countOfMatricesXdirection - 1].get(), 0, &src_box);
 	}
 }
 
@@ -3058,9 +3058,9 @@ void ShallowWaterEngine::southIrregularBoundary(){
 	context->PSSetShaderResources(1, 1, &bottom_tex);
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
-	context->CopyResource(m_psSimTexture[4].get(),
+	context->CopyResource(m_psSimTexture[TEX_XFLUX].get(),
 						  st_psTriDigTexture_D1y[0].get());
-	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
+	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
@@ -3100,7 +3100,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 			ID3D11RenderTargetView * _tgt[] = {next_target,0}; //CHECKME
 			context->OMSetRenderTargets(2, &_tgt[0], 0);
 
-			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[4].get() : st_psTriDigTextureView_D1y[i-1].get());
+			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[TEX_XFLUX].get() : st_psTriDigTextureView_D1y[i-1].get());
 			context->PSSetShaderResources(0, 1, &last_tex); // not to conflict with bottom texture
 
 			vert_buf = st_psCyclicReductionY_VertexBuffer[i].get();
@@ -3118,7 +3118,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 		src_box.left = 0;
 		src_box.right = nx + 4;
 
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box);
 	}
 }
 
@@ -3131,9 +3131,9 @@ void ShallowWaterEngine::southIrregularBoundary(){
 	context->PSSetShaderResources(1, 1, &bottom_tex);
 
 	// xflux is used as scratch texture elsewhere. Here we reset it to (0,0,0,0). Note that D1x[0] is never used in this code, so it is all (0,0,0,0).
-	context->CopyResource(m_psSimTexture[4].get(),
+	context->CopyResource(m_psSimTexture[TEX_XFLUX].get(),
 						  st_psTriDigTexture_D1y[0].get());
-	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[4].get();
+	ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
 
 	const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
@@ -3173,7 +3173,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 			ID3D11RenderTargetView * _tgt[] = {next_target,0}; //CHECKME
 			context->OMSetRenderTargets(2, &_tgt[0], 0);
 
-			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[4].get() : st_psTriDigTextureView_D1y[i-1].get());
+			ID3D11ShaderResourceView * last_tex = (i == 1 ? m_psSimTextureView[TEX_XFLUX].get() : st_psTriDigTextureView_D1y[i-1].get());
 			context->PSSetShaderResources(0, 1, &last_tex); // not to conflict with bottom texture
 
 			vert_buf = st_psCyclicReductionY_VertexBuffer[i].get();
@@ -3191,7 +3191,7 @@ void ShallowWaterEngine::southIrregularBoundary(){
 		src_box.left = 0;
 		src_box.right = nx + 4;
 
-		context->CopySubresourceRegion(m_psSimTexture[1 - sim_idx].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box);
+		context->CopySubresourceRegion(m_psSimTexture[otherStateSlot(sim_idx)].get(), 0, 0, row, 0, st_psTriDigTexture_D1y[countOfMatricesYdirection - 1].get(), 0, &src_box);
 	}
 }
 
@@ -3218,11 +3218,11 @@ void ShallowWaterEngine::addSolitaryWave(){
 
 	ID3D11ShaderResourceView * bottom_tex = m_psBottomTextureView.get();
 	ID3D11ShaderResourceView * old_state_tex = m_psSimTextureView[sim_idx].get();
-    ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[4].get();
+    ID3D11ShaderResourceView * xflux_tex = m_psSimTextureView[TEX_XFLUX].get();
 
     ID3D11RenderTargetView * old_state_or_h_target = m_psSimRenderTargetView[sim_idx].get();
 
-	context->CopyResource(m_psSimTexture[4].get(), m_psSimTexture[sim_idx].get());
+	context->CopyResource(m_psSimTexture[TEX_XFLUX].get(), m_psSimTexture[sim_idx].get());
 
     context->ClearState();
 
@@ -4440,11 +4440,11 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     sd.SysMemPitch = (nx+4) * 4 * sizeof(float);
 
     for (int i = 0; i < NUM_OF_TEXTURES; ++i) {
-        if (i == 6) continue; // reserved: unused Normal texture removed
+        if (i == TEX_RESERVED) continue; // Leave the reserved slot unallocated.
         CreateTexture(device,
                       nx + 4,
                       ny + 4,
-                      i < 2 ? &sd : 0,
+                      (i == TEX_STATE_A || i == TEX_STATE_B) ? &sd : 0,
                       DXGI_FORMAT_R32G32B32A32_FLOAT,
                       false,
                       m_psSimTexture[i],
@@ -4456,8 +4456,8 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     // Seed the active peak from t=0 (including signed lows). Every update
     // overwrites the entire scratch texture, so it needs no initialization.
     progress.next("Initializing peak tracking...");
-    peak_index = PEAK_SLOT_A;
-    peak_scratch_index = PEAK_SLOT_B;
+    peak_index = TEX_PEAK_A;
+    peak_scratch_index = TEX_PEAK_B;
     for (int j=0;j<ny+4;++j) for (int i=0;i<nx+4;++i) {
         const size_t cell=size_t(j)*(nx+4)+i;
         const float w=ic[4*cell], bed=g_bottom[cell].BA;
@@ -4730,16 +4730,16 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   0,
                   &m_psGetStatsRenderTargetView);
 
-    sim_idx = 0;
+    sim_idx = TEX_STATE_A;
 	myDelay = 0;
-	old_index = 7;
-	old_old_index = 8;
-	scratch_index = 9;
-	predicted_index = 10;
-	F_G_star_old_index = 11;
-	F_G_star_old_old_index = 12;
-	F_G_star_scratch_index = 13;
-	F_G_star_predicted_index = 14;
+	old_index = TEX_GRAD_OLD;
+	old_old_index = TEX_GRAD_OLD_OLD;
+	scratch_index = TEX_GRAD_SCRATCH;
+	predicted_index = TEX_GRAD_PREDICTED;
+	F_G_star_old_index = TEX_FG_OLD;
+	F_G_star_old_old_index = TEX_FG_OLD_OLD;
+	F_G_star_scratch_index = TEX_FG_SCRATCH;
+	F_G_star_predicted_index = TEX_FG_PREDICTED;
     bootstrap_needed = true;
 	firstTimeStep = true;
 	secondTimeStep = false;

@@ -218,7 +218,7 @@ private:
     // textures:
     //  -- terrain (contains B, dB/dx, dB/dy)
     //  -- bottom (contains BY, BX, BA; used for simulation)
-    //  -- metric (contains coslat, tanlat, seclat, blank) jewon
+    //  -- metric (contains coslat, seclat, tanlat, coriolis); separate from SimTextureSlot
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psTerrainTexture;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psTerrainTextureView;
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psBottomTexture;
@@ -230,37 +230,53 @@ private:
     Coercri::ComPtrWrapper<ID3D11RenderTargetView>   m_psApmRenderTargetView; // jewon txt
 
 
-    // simulation textures:
-    // [sim_idx] = state   0 or 1
-    // [1-sim_idx] = output state / H   1 or 0
-    // [2] = U
-    // [3] = V
-    // [4] = XFLUX_advective
-    // [5] = YFLUX_advective
-	// [6] = reserved (not allocated)
-	// [7] = old_gradients
-	// [8] = old_old_gradients
-	// [9] = scratch_gradients
-	// [10] = predicted_gradients
-	// [11] = F_G_star_old_gradients
-	// [12] = F_G_star_old_old_gradients
-	// [13] = F_G_star_scratch_gradients
-	// [14] = F_G_star_predicted_gradients
-	// [15] = DXDY_new // SOON
-    // [16] = XFLUX_gravitational // SOON
-    // [17] = YFLUX_gravitational // SOON
-    // [18] = DT_LOCAL // SOON
-    // [19] = peak A (eta_max, h_at_eta_max, h_max, unused)
-    // [20] = current state (used as old state for prediction and correction)
-    // [21] = peak B (same layout, ping-pong)
-#define NUM_OF_TEXTURES 22 // slot count; 21 allocated (slot 6 reserved)
-#define MAX_NUM_OF_IRREGULAR_WAVES 1000
-#define CURRENT_STATE 20 // SOON
-#define PEAK_SLOT_A 19
-#define PEAK_SLOT_B 21
+    // Simulation texture slots (CPU resource arrays only; not HLSL registers).
+    // State A/B ping-pong between (w, hu, hv, unused) and reconstructed
+    // face depth H (hN, hE, hS, hW). All allocated slots remain RGBA32F.
+    enum SimTextureSlot : int {
+        TEX_STATE_A          = 0,
+        TEX_STATE_B          = 1,
+        TEX_U                = 2,
+        TEX_V                = 3,
 
-    int peak_index = PEAK_SLOT_A;
-    int peak_scratch_index = PEAK_SLOT_B;
+        TEX_XFLUX            = 4,
+        TEX_YFLUX            = 5,
+        TEX_XFLUX_G          = 6,
+        TEX_YFLUX_G          = 7,
+
+        // Peak history: (eta_max, h_at_eta_max, h_max, unused), ping-pong.
+        TEX_PEAK_A           = 8,
+        TEX_PEAK_B           = 9,
+
+        // Predictor input state and rotating derivative history.
+        TEX_CURRENT_STATE    = 10,
+        TEX_GRAD_OLD         = 11,
+        TEX_GRAD_OLD_OLD     = 12,
+        TEX_GRAD_SCRATCH     = 13,
+        TEX_GRAD_PREDICTED   = 14,
+
+        // F/G star history (F*, G*, unused, time).
+        TEX_FG_OLD           = 15,
+        TEX_FG_OLD_OLD       = 16,
+        TEX_FG_SCRATCH       = 17,
+        TEX_FG_PREDICTED     = 18,
+
+        TEX_RESERVED         = 19, // Not allocated.
+
+        TEX_DXDY_NEW         = 20,
+        TEX_LOCAL_DT         = 21,
+        NUM_OF_TEXTURES      = 22  // Slot count; 21 allocated.
+    };
+
+    // Preserve the existing two-slot state cycle without hard-coded indices.
+    static constexpr int otherStateSlot(int activeSlot) {
+        return TEX_STATE_A + TEX_STATE_B - activeSlot;
+    }
+
+#define MAX_NUM_OF_IRREGULAR_WAVES 1000
+
+    int peak_index = TEX_PEAK_A;
+    int peak_scratch_index = TEX_PEAK_B;
 
 	Coercri::ComPtrWrapper<ID3D11Texture2D> m_psSimTexture[NUM_OF_TEXTURES], m_psGetStatsTexture;
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psSimTextureView[NUM_OF_TEXTURES];

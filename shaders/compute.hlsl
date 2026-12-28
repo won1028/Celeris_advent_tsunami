@@ -203,6 +203,8 @@ static const int MASK_DRY   =  1;
 // Maximum vector Froude number at wet/dry reconstructed faces.
 // Tune this value for cases with physically supercritical inundation.
 static const float FR_FACE_MAX = 1.0f;
+// Optional nonconservative wet-front cleanup for the NLSW solver.
+static const bool REMOVE_WETDRY_ISLANDS = true;
 Texture2D<float4> txDXDYnew : register(t13); // SOON
 Texture2D<float4> txLocalTime : register(t16); // SOON
 // RG32F peak history: (eta_max, h_max)
@@ -1259,6 +1261,49 @@ float WetDrySurfaceDelta(float wMinus, float wHere, float wPlus, bool dryMinus, 
     return 0.5f * (wPlus - wMinus);
 }
 
+// Remove/flatten a wet-side front cell using its four cardinal neighbors
+// from the start-of-step state. Neighbor components are (w, mask).
+// This is a state projection, not a shared face-flux correction: it may
+// add/remove water, so do not rewrite the PDE gradient history.
+void RemoveWetDryIsland(float centerMask, float2 west, float2 east,
+                        float2 south, float2 north, float centerBottom,
+                        inout float wOut, inout float huOut, inout float hvOut)
+{
+    [branch]
+    if (centerMask == (float)MASK_FRONT)
+    {
+        const bool dryWest = west.y == (float)MASK_DRY;
+        const bool dryEast = east.y == (float)MASK_DRY;
+        const bool drySouth = south.y == (float)MASK_DRY;
+        const bool dryNorth = north.y == (float)MASK_DRY;
+        const int dryCount = (dryWest ? 1 : 0) + (dryEast ? 1 : 0)
+                           + (drySouth ? 1 : 0) + (dryNorth ? 1 : 0);
+
+        [branch]
+        if (dryCount >= 3)
+        {
+            // Reset the cell-average momentum for either cleanup case.
+            huOut = 0.0f;
+            hvOut = 0.0f;
+
+            if (dryCount == 4)
+            {
+                // Isolated wet cell: force h = 0 exactly.
+                wOut = centerBottom;
+            }
+            else
+            {
+                // Exactly one cardinal wet neighbor: copy its water level,
+                // but never set the projected surface below the local bed.
+                const float neighborW = !dryWest ? west.x :
+                                      (!dryEast ? east.x :
+                                      (!drySouth ? south.x : north.x));
+                wOut = max(centerBottom, neighborW);
+            }
+        }
+    }
+}
+
 // Pass 3 -- Do timestep and calculate new w_bar, hu_bar, hv_bar.
 //
 // t0: txState
@@ -1643,8 +1688,31 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			hvOut = myCoefMaty.r * current_state_down.b + myCoefMaty.g * current_state_here.b + myCoefMaty.b * current_state_up.b +
 				dt/24.0f * (9.0f*d_by_dt.b + 19.0f*predicted.b - 5.0f*oldies.b + 1.0f*oldOldies.b) +
 				addHv; // jewon
+
+            // The corrector advances from current_state, the same immutable
+            // start-of-step snapshot used by the predictor. Reuse it for the
+            // cleanup decision so a predictor removal is not undone simply
+            // because its intermediate mask became dry.
+            if (REMOVE_WETDRY_ISLANDS && !use_bouss)
+            {
+                RemoveWetDryIsland(current_state_here.a,
+                    current_state_left.ra, current_state_right.ra,
+                    current_state_down.ra, current_state_up.ra,
+                    B_here.b, wOut, huOut, hvOut);
+            }
 		}
 	}
+
+    // Euler / (adaptive) predictor advance directly from txState.
+    // Keep the Boussinesq cyclic-reduction path unchanged: its Pass 3
+    // momentum is not yet the final conserved momentum.
+    if (REMOVE_WETDRY_ISLANDS && !use_bouss && timeScheme != 2)
+    {
+        RemoveWetDryIsland(in_state_here.a,
+            in_state_left.ra, in_state_right.ra,
+            in_state_down.ra, in_state_up.ra,
+            B_here.b, wOut, huOut, hvOut);
+    }
 
 	// Shallow water momentum reset jewon
 	// {

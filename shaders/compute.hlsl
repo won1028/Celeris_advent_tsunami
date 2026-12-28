@@ -346,18 +346,27 @@ void Reconstruct(float west, float here, float east,
     out_west = here - dx_grad_over_two;
 }
 
+// Lower theta only for the axis whose three-cell stencil touches a dry cell.
+// A front cell with wet neighbors in the perpendicular axis keeps TWO_THETA.
+// State alpha stores exact integer-valued masks in the existing RGBA32F texture.
+float WetDryTwoTheta(float maskLeft, float maskHere, float maskRight)
+{
+    return max(max(maskLeft, maskHere), maskRight) == (float)MASK_DRY
+        ? 2.0f : TWO_THETA;
+}
+
 void Reconstruct_Spherical( 			// jewon reconstruct
 	float west, float here, float east,
-	float d_west, float d_east,
+	float d_west, float d_east, float twoTheta,
 	out float out_west, out float out_east)
 {
 	const float sL = (here - west) / d_west;
 	const float sC = (east - west) / (d_west + d_east);
 	const float sR = (east - here) / d_east;
 
-	const float z1 = TWO_THETA * sL;
+	const float z1 = twoTheta * sL;
 	const float z2 = 2.0f * sC;
-	const float z3 = TWO_THETA * sR;
+	const float z3 = twoTheta * sR;
 
 	const float dx_grad_over_two = 0.25 * MinMod(z1, z2, z3);
 
@@ -393,11 +402,13 @@ void WetDryFront(float h_west, float h_here, float h_east, out float type)
 	}
 }
 
-void CorrectW_rev(float dx, float B_west2, float B_west, float B_here, float B_east, float B_east2, float w_bar, float WL_west, float WL_east, float WR_west, float WR_east, inout float w_west, inout float w_east, inout float h_west, inout float h_east, out float x_star, inout int mod)
+void CorrectW_rev(float dx, float B_west2, float B_west, float B_here, float B_east, float B_east2, float w_bar, float WL_west, float WL_east, float WR_west, float WR_east, inout float w_west, inout float w_east, out float h_west, out float h_east, out float x_star, out int mod)
 {
-	float wj;
 	float hbar = w_bar - B_here;
 	float dxw;
+	// Also initialize the case where neither face is flooded.
+	h_west = 0.0f;
+	h_east = 0.0f;
 	mod = 0;
 	x_star = dx;
 	if (w_bar >= B_west && w_bar >= B_east) { // Case 1 : Fully flooded �Ϻ�
@@ -466,6 +477,12 @@ void CorrectW_rev(float dx, float B_west2, float B_west, float B_here, float B_e
 			x_star = dxw;
 			mod = 3;
 		}
+	}
+	else {
+		// Below both faces (including equality at the lower face):
+		// no reconstructed water at either face; keep the full-cell length.
+		w_west = B_west;
+		w_east = B_east;
 	}
 }
 
@@ -583,18 +600,29 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	const float4 in_north = txState.Load(idx + int3(0, 1, 0));
 	const float4 in_west = txState.Load(idx + int3(-1, 0, 0));
 	const float4 in_east = txState.Load(idx + int3(1, 0, 0));
-	float in_south2 = txState.Load(idx + int3(0, -2, 0)).r;
-	float in_north2 = txState.Load(idx + int3(0, 2, 0)).r;
-	float in_west2 = txState.Load(idx + int3(-2, 0, 0)).r;
-	float in_east2 = txState.Load(idx + int3(2, 0, 0)).r;
+	// Pass1 includes the first ghost layer. Clamp the outer stencil to
+	// valid texels so an out-of-bounds zero cannot corrupt the mask or depth.
+	const int3 lo = int3(0, 0, 0);
+	const int3 hi = int3(nx + 3, ny + 3, 0);
+	const int3 idx_south2 = max(idx + int3(0, -2, 0), lo);
+	const int3 idx_north2 = min(idx + int3(0, 2, 0), hi);
+	const int3 idx_west2 = max(idx + int3(-2, 0, 0), lo);
+	const int3 idx_east2 = min(idx + int3(2, 0, 0), hi);
+	const float4 in_south2 = txState.Load(idx_south2);
+	const float4 in_north2 = txState.Load(idx_north2);
+	const float4 in_west2 = txState.Load(idx_west2);
+	const float4 in_east2 = txState.Load(idx_east2);
+
+	const float twoThetaX = WetDryTwoTheta(in_west.a, in_here.a, in_east.a);
+	const float twoThetaY = WetDryTwoTheta(in_south.a, in_here.a, in_north.a);
 
     float4 B;     // {BN, BE, BS, BW}
     B.rg = txBottom.Load(idx).rg;
     B.b = txBottom.Load(idx + int3(0, -1, 0)).r;
     B.a = txBottom.Load(idx + int3(-1, 0, 0)).g;
-	float B_west2 = txBottom.Load(idx + int3(-2, 0, 0)).g;
+	float B_west2 = txBottom.Load(idx_west2).g;
 	float B_east2 = txBottom.Load(idx + int3(1, 0, 0)).g;
-	float B_south2 = txBottom.Load(idx + int3(0, -2, 0)).r;
+	float B_south2 = txBottom.Load(idx_south2).r;
 	float B_north2 = txBottom.Load(idx + int3(0, 1, 0)).r;
 	float B_here = txBottom.Load(idx).b;
 
@@ -613,85 +641,64 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
     float4 hu;   // {huN, huE, huS, huW}
     float4 hv;   // {hvN, hvE, hvS, hvW}
 
-    // Reconstruct(in_west.r, in_here.r, in_east.r, w.a, w.g);
-	// Reconstruct(in_south.r, in_here.r, in_north.r, w.b, w.r);
-
-	// float4 wL;
-	// float4 wR;
-	// float4 wD;
-	// float4 wU;
-
-	// Reconstruct(in_west2, in_west.r, in_here.r, wL.a, wL.g);
-	// Reconstruct(in_south2, in_south.r, in_here.r, wD.b, wD.r);
-	// Reconstruct(in_here.r, in_east.r, in_east2, wR.a, wR.g);
-	// Reconstruct(in_here.r, in_north.r, in_north2, wU.b, wU.r);
-
-    // Reconstruct(in_west.g, in_here.g, in_east.g, hu.a, hu.g);
-    // Reconstruct(in_south.g, in_here.g, in_north.g, hu.b, hu.r);
-
-    // Reconstruct(in_west.b, in_here.b, in_east.b, hv.a, hv.g);
-    // Reconstruct(in_south.b, in_here.b, in_north.b, hv.b, hv.r);
-
-	Reconstruct_Spherical(in_west.r, in_here.r, in_east.r, // jewon reconstruct
-						dx_global_sph, dx_global_sph,
+	Reconstruct_Spherical(in_west.r, in_here.r, in_east.r,
+						dx_global_sph, dx_global_sph, twoThetaX,
 						w.a, w.g);
 
 	Reconstruct_Spherical(in_south.r, in_here.r, in_north.r,
-						dy_global_sph, dy_global_sph,
+						dy_global_sph, dy_global_sph, twoThetaY,
 						w.b, w.r);
 
+	// Auxiliary reconstructions used by CorrectW_rev use their own stencils.
 	float4 wL;
 	float4 wR;
 	float4 wD;
 	float4 wU;
 
-	Reconstruct_Spherical(in_west2, in_west.r, in_here.r,
+	Reconstruct_Spherical(in_west2.r, in_west.r, in_here.r,
 						dx_global_sph, dx_global_sph,
+						WetDryTwoTheta(in_west2.a, in_west.a, in_here.a),
 						wL.a, wL.g);
 
-	Reconstruct_Spherical(in_south2, in_south.r, in_here.r,
+	Reconstruct_Spherical(in_south2.r, in_south.r, in_here.r,
 						dy_global_sph, dy_global_sph,
+						WetDryTwoTheta(in_south2.a, in_south.a, in_here.a),
 						wD.b, wD.r);
 
-	Reconstruct_Spherical(in_here.r, in_east.r, in_east2,
+	Reconstruct_Spherical(in_here.r, in_east.r, in_east2.r,
 						dx_global_sph, dx_global_sph,
+						WetDryTwoTheta(in_here.a, in_east.a, in_east2.a),
 						wR.a, wR.g);
 
-	Reconstruct_Spherical(in_here.r, in_north.r, in_north2,
+	Reconstruct_Spherical(in_here.r, in_north.r, in_north2.r,
 						dy_global_sph, dy_global_sph,
+						WetDryTwoTheta(in_here.a, in_north.a, in_north2.a),
 						wU.b, wU.r);
 
 	Reconstruct_Spherical(in_west.g, in_here.g, in_east.g,
-						dx_global_sph, dx_global_sph,
+						dx_global_sph, dx_global_sph, twoThetaX,
 						hu.a, hu.g);
 
 	Reconstruct_Spherical(in_south.g, in_here.g, in_north.g,
-						dy_global_sph, dy_global_sph,
+						dy_global_sph, dy_global_sph, twoThetaY,
 						hu.b, hu.r);
 
 	Reconstruct_Spherical(in_west.b, in_here.b, in_east.b,
-						dx_global_sph, dx_global_sph,
+						dx_global_sph, dx_global_sph, twoThetaX,
 						hv.a, hv.g);
 
 	Reconstruct_Spherical(in_south.b, in_here.b, in_north.b,
-						dy_global_sph, dy_global_sph,
+						dy_global_sph, dy_global_sph, twoThetaY,
 						hv.b, hv.r);
 
-	float4 h;
-	float hbar = in_here.r - B_here;
-	// float dx_local, dy_local;
+	float4 h = 0.0f;
 	float dx_local_sph, dy_local; // jewon
 
-	float h_here = in_here.r - txBottom.Load(idx).b;
-	float h_east = in_east.r - txBottom.Load(idx + int3(1, 0, 0)).b;
-	float h_west = in_west.r - txBottom.Load(idx + int3(-1, 0, 0)).b;
-	float h_north = in_north.r - txBottom.Load(idx + int3(0, 1, 0)).b;
-	float h_south = in_south.r - txBottom.Load(idx + int3(0, -1, 0)).b;
-
-	const float flood_east = in_east.r - max(txBottom.Load(idx).g, txBottom.Load(idx + int3(1, 0, 0)).g);
-	const float flood_west = in_west.r - max(txBottom.Load(idx + int3(-1, 0, 0)).g, txBottom.Load(idx + int3(-2, 0, 0)).g);
-	const float flood_north = in_north.r - max(txBottom.Load(idx).r, txBottom.Load(idx + int3(0, 1, 0)).r);
-	const float flood_south = in_south.r - max(txBottom.Load(idx + int3(0, -1, 0)).r, txBottom.Load(idx + int3(0, -2, 0)).r);
+	const float h_here = in_here.r - B_here;
+	const float flood_east = in_east.r - max(B.g, B_east2);
+	const float flood_west = in_west.r - max(B.a, B_west2);
+	const float flood_north = in_north.r - max(B.r, B_north2);
+	const float flood_south = in_south.r - max(B.b, B_south2);
 
 	int WetDryX = 0;
 	int WetDryY = 0;
@@ -747,11 +754,14 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	}
 
 
-   // Calculate u and v from h, hu and hv
+    // Final nonnegative face depths, including FP32 roundoff.
+    // Do not add an artificial wet film or modify the cell-average state.
+    h = max(h, 0.0f);
+
+    // Calculate u and v from h, hu and hv
     PASS_1_OUTPUT output;
 
 	output.h = h;
-	float4 u, v;
 
 	CalcUV2(output.h, hu, hv, output.u, output.v); // SOON
 

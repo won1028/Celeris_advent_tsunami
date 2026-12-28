@@ -1931,7 +1931,6 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView* dt_local_tex = m_psSimTextureView[TEX_LOCAL_DT].get();
 
 	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[otherStateSlot(sim_idx)].get();
-	ID3D11RenderTargetView * old_state_or_h_target = m_psSimRenderTargetView[sim_idx].get();
     ID3D11RenderTargetView * old_gradients_target = m_psSimRenderTargetView[old_index].get();
 	ID3D11RenderTargetView * old_old_gradients_target = m_psSimRenderTargetView[old_old_index].get();
     ID3D11RenderTargetView * scratch_gradients_target = m_psSimRenderTargetView[scratch_index].get();
@@ -1984,14 +1983,13 @@ void ShallowWaterEngine::timestep()
 	const int countOfMatricesXdirection = st_getCountOfMatrices(nx);
 	const int countOfMatricesYdirection = st_getCountOfMatrices(ny);
 
-	if (bootstrap_needed) {
-        StartupProgress::Stage reconstruction("Initial cell-face reconstruction (Pass 1, GPU submission)...");
-        // Pass 1
-        // read: old_state; bottom
+    // Pass 1 must read the final, mask-refreshed State, not the temporary
+    // State produced by Pass 3 or the boundary shaders. Reconstruct once
+    // per RHS evaluation, after obtaining the current State SRV/RTV slots.
+    const auto reconstructFaces = [&]() {
+        // read: old_state; bottom; metric
         // write: h, u, v, dxdynew
-		// context->CopyResource(m_psSimTexture[TEX_XFLUX_G].get(),
-		// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
-		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // jewon boussinesq
+		const float clear0[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_DXDY_NEW].get(), clear0);
 
         vert_buf = m_psSimVertexBuffer11.get();
@@ -2006,8 +2004,14 @@ void ShallowWaterEngine::timestep()
 		context->PSSetShaderResources(18, 1, &metric_tex); // jewon
 
         context->Draw(6, 0);
+    };
 
+    if (bootstrap_needed) {
+        StartupProgress::Stage reconstruction("Initial cell-face reconstruction (Pass 1, GPU submission)...");
+        reconstructFaces();
         bootstrap_needed = false;
+    } else {
+        reconstructFaces();
     }
 
     // Pass 2
@@ -2533,27 +2537,9 @@ void ShallowWaterEngine::timestep()
 									   &src_box);
 	}
 
-    // Now do "pass 1" again, this means the H, U, V textures will be ready for the
-    // next timestep.
+    // Pass 1 is deferred until the next RHS evaluation, after the
+    // final boundary/rupture state has received its wet/dry mask.
 
-    // first need to unbind 'old_state' from the pixel shader (as it is the target for our 'H' texture)
-    context->PSSetShaderResources(0, 1, &pNULL);
-
-    context->PSSetConstantBuffers(0, 1, &cst_buf);
-	// context->CopyResource(m_psSimTexture[TEX_XFLUX_G].get(),
-	// 	st_psTriDigTexture_D1x[0].get()); // SOON 1011
-	context->ClearRenderTargetView(m_psSimRenderTargetView[TEX_DXDY_NEW].get(), clear0); // jewon boussinesq
-
-    vert_buf = m_psSimVertexBuffer11.get();
-    context->IASetVertexBuffers(0, 1, &vert_buf, &stride, &offset);
-	ID3D11RenderTargetView * p1_tgt[] = { old_state_or_h_target, u_target, v_target, dxdynew_target};
-	context->OMSetRenderTargets(4, &p1_tgt[0], 0); // SOON
-	context->PSSetShader(m_psSimPixelShader[0].get(), 0, 0);
-    context->PSSetShaderResources(0, 1, &new_state_or_h_tex);
-    context->PSSetShaderResources(1, 1, &bottom_tex);
-	context->PSSetShaderResources(8, 1, &F_G_star_old_gradients_tex); // SOON
-
-    context->Draw(6, 0);
 #if 1
 	/*
 	static bool bathymetry = true;

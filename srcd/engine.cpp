@@ -1223,15 +1223,17 @@ namespace {
 namespace {
     using FaultSchedule = std::vector<std::pair<double,std::string>>;
 
-    void drawFaultPass(ID3D11DeviceContext* ctx, int width, int height,
-                       ID3D11VertexShader* vs, ID3D11PixelShader* ps, ID3D11RenderTargetView* target)
+    void drawFullscreenPass(ID3D11DeviceContext* ctx, int width, int height,
+                       ID3D11VertexShader* vs, ID3D11PixelShader* ps, ID3D11RenderTargetView* target,
+                       ID3D11RenderTargetView* secondTarget = nullptr)
     {
         D3D11_VIEWPORT viewport = {0,0,float(width),float(height),0,1};
         ctx->RSSetViewports(1,&viewport);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(vs,nullptr,0);
         ctx->PSSetShader(ps,nullptr,0);
-        ctx->OMSetRenderTargets(1,&target,nullptr);
+        ID3D11RenderTargetView* targets[] = {target, secondTarget};
+        ctx->OMSetRenderTargets(secondTarget ? 2 : 1, targets, nullptr);
         ctx->Draw(3,0);
         ctx->OMSetRenderTargets(0,nullptr,nullptr);
     }
@@ -1347,7 +1349,7 @@ void ShallowWaterEngine::prepareFaultMaps()
                 float(f.slip_m*std::cos(rake)),float(f.slip_m*std::sin(rake)),0
             };
             context->UpdateSubresource(constants.get(),0,nullptr,params,0,0);
-            drawFaultPass(context,mapNx,mapNy,faultVertex.get(),compute.get(),target.get());
+            drawFullscreenPass(context,mapNx,mapNy,faultVertex.get(),compute.get(),target.get());
             context->CopyResource(staging.get(),field.get());
             MapTexture mapped(*context,*staging);
             saveFault(path,mapNx,mapNy,static_cast<const float*>(mapped.msr.pData),mapped.msr.RowPitch/sizeof(float));
@@ -1400,7 +1402,7 @@ void ShallowWaterEngine::applyDueRuptures(double time,int stateIndex)
     context->PSSetShaderResources(0,3,inputs);
     // The other ping-pong slot is scratch after the completed step. Bootstrap
     // regenerates its reconstructed state before the next flux evaluation.
-    drawFaultPass(context,nx+4,ny+4,faultVertex.get(),faultApply.get(),m_psSimRenderTargetView[otherStateSlot(stateIndex)].get());
+    drawFullscreenPass(context,nx+4,ny+4,faultVertex.get(),faultApply.get(),m_psSimRenderTargetView[otherStateSlot(stateIndex)].get());
     context->ClearState();
     context->CopyResource(m_psSimTexture[stateIndex].get(),m_psSimTexture[otherStateSlot(stateIndex)].get());
     if (deformBottom) {
@@ -1628,6 +1630,33 @@ void ShallowWaterEngine::dumpInitialEtaToFile(const float* ic, int nx, int ny)
     writeFullBin(path,0,0,0,grid,nx,ny,false);
 }
 
+// Xflux is dead after the boundary/reconstruction passes and is cleared
+// before Pass 2. Exchange the whole texture/SRV/RTV triplet so the logical
+// State slot and the reconstructed H slot retain their original cycle.
+// This avoids a full-grid CopyResource and any new persistent texture.
+void ShallowWaterEngine::swapStateWithFluxScratch(int stateIndex)
+{
+    m_psSimTexture[stateIndex].swap(m_psSimTexture[TEX_XFLUX]);
+    m_psSimTextureView[stateIndex].swap(m_psSimTextureView[TEX_XFLUX]);
+    m_psSimRenderTargetView[stateIndex].swap(m_psSimRenderTargetView[TEX_XFLUX]);
+}
+
+// Intermediate corrector states and interactive wave additions do not
+// advance peak history, but still need a mask from the updated state.
+void ShallowWaterEngine::refreshStateFrMask(int stateIndex)
+{
+    const int nx=GetIntSetting("mesh_size_x"),ny=GetIntSetting("mesh_size_y");
+    context->ClearState();
+    ID3D11ShaderResourceView* inputs[]={m_psSimTextureView[stateIndex].get(),m_psBottomTextureView.get()};
+    context->PSSetShaderResources(0,2,inputs);
+    ID3D11Buffer* cst=m_psSimConstantBuffer.get();
+    context->PSSetConstantBuffers(0,1,&cst);
+    drawFullscreenPass(context,nx+4,ny+4,peakVertex.get(),stateFrMaskPixel.get(),
+                  m_psSimRenderTargetView[TEX_XFLUX].get());
+    context->ClearState();
+    swapStateWithFluxScratch(stateIndex);
+}
+
 void ShallowWaterEngine::updatePeak(int stateIndex, bool resetDepth)
 {
     const int nx=GetIntSetting("mesh_size_x"),ny=GetIntSetting("mesh_size_y");
@@ -1638,12 +1667,14 @@ void ShallowWaterEngine::updatePeak(int stateIndex, bool resetDepth)
     context->PSSetShaderResources(17,1,&previous);
     ID3D11Buffer* cst=m_psSimConstantBuffer.get();
     context->PSSetConstantBuffers(0,1,&cst);
-    drawFaultPass(context,nx+4,ny+4,peakVertex.get(),
+    drawFullscreenPass(context,nx+4,ny+4,peakVertex.get(),
                   resetDepth ? peakResetDepthPixel.get() : peakPixel.get(),
-                  m_psSimRenderTargetView[peak_scratch_index].get());
+                  m_psSimRenderTargetView[peak_scratch_index].get(),
+                  m_psSimRenderTargetView[TEX_XFLUX].get());
     context->ClearState();
-    // No full-grid copy: the written texture becomes the next read texture.
+    // Both outputs become the next read textures without full-grid copies.
     std::swap(peak_index, peak_scratch_index);
+    swapStateWithFluxScratch(stateIndex);
     // A manual depth reset also changes the exported h_max channel.
     if (initSetting.saveMaxWave) maxWaveDirty=true;
 }
@@ -2595,6 +2626,11 @@ void ShallowWaterEngine::timestep()
 		// Keep track of virtual time.
 		total_time += current_timestep;
 	}
+    else {
+        // No peak accumulation until the time step is complete. Refresh the
+        // intermediate state for the next predictor/corrector evaluation.
+        refreshStateFrMask(otherStateSlot(sim_idx));
+    }
 	// Swap buffers.
 	sim_idx = otherStateSlot(sim_idx);
     if (maxWaveDirty && (!haveMaxWave || GetTickCount64() - lastMaxWaveSave >= 60000)) {
@@ -3300,6 +3336,7 @@ void ShallowWaterEngine::addSolitaryWave(){
     context->PSSetShaderResources(1, 1, &bottom_tex);
 
     context->Draw(6, 0);
+    refreshStateFrMask(sim_idx);
 }
 
 void ShallowWaterEngine::render(ID3D11RenderTargetView *render_target_view)
@@ -3330,7 +3367,7 @@ void ShallowWaterEngine::renderScene(ID3D11RenderTargetView* render_target_view,
     context->ClearState();
 
     ID3D11ShaderResourceView * heightfield_tex = m_psTerrainTextureView.get();
-    ID3D11ShaderResourceView * water_tex = m_psSimTextureView[sim_idx].get();   // {w, hu, hv, unused}
+    ID3D11ShaderResourceView * water_tex = m_psSimTextureView[sim_idx].get();   // {w, hu, hv, Fr/mask}
     ID3D11ShaderResourceView * skybox_tex = m_psSkyboxView.get();
     ID3D11ShaderResourceView * grass_tex = m_psGrassTextureView.get();
 	ID3D11ShaderResourceView * peak_tex = m_psSimTextureView[peak_index].get();
@@ -3628,6 +3665,7 @@ void ShallowWaterEngine::createShadersAndInputLayout()
         initSetting.okada_enabled && initSetting.okadaBottomDeform ?
             "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel);
     CreatePixelShader(device, compute_hlsl.c_str(), "PeakResetDepth", peakResetDepthPixel);
+    CreatePixelShader(device, compute_hlsl.c_str(), "StateFrMask", stateFrMaskPixel);
 
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
 	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader);
@@ -4414,7 +4452,7 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 			*p++ = w;  // w
 			*p++ = hu;  // hu
 			*p++ = hv;  // hv
-            *p++ = 0.0f; // won
+            *p++ = -1.0f; // Fr/mask, initialized after sources and ghost cells
 		}
 	}
     // Apply the sum once before extending the physical cells into ghost layers.
@@ -4456,6 +4494,31 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
         }
     }
 	fileIn.close();
+
+    // State alpha uses the same depth/front definition as the GPU shader.
+    // Compute it only after all t=0 sources and ghost cells are in place.
+    progress.next("Initializing State Froude / wet-dry mask (CPU)...");
+    const float gravity = GetSetting("gravity");
+    const auto depthAt = [&](int i, int j) {
+        const size_t cell = size_t(j)*(nx+4)+i;
+        return ic[4*cell] - g_bottom[cell].BA;
+    };
+    for (int j=0; j<ny+4; ++j) for (int i=0; i<nx+4; ++i) {
+        const size_t cell = size_t(j)*(nx+4)+i;
+        const float h = depthAt(i,j);
+        float frMask = -1.0f;
+        if (h <= 0.0f) {
+            frMask = -2.0f;
+        } else if (depthAt(std::max(0,i-1),j) <= 0.0f ||
+                   depthAt(std::min(nx+3,i+1),j) <= 0.0f ||
+                   depthAt(i,std::max(0,j-1)) <= 0.0f ||
+                   depthAt(i,std::min(ny+3,j+1)) <= 0.0f) {
+            const float safeDepth = std::max(h,1.0e-6f);
+            frMask = std::hypot(ic[4*cell+1],ic[4*cell+2]) /
+                     (safeDepth*std::sqrt(gravity*safeDepth));
+        }
+        ic[4*cell+3] = frMask;
+    }
 
     // Only eta_init writes the initial full-domain state. Regional outputs
     // retain their independent t=0 snapshot directly from the CPU state.

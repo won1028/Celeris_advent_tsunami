@@ -60,6 +60,14 @@ namespace Coercri {
         ~ComPtrWrapper() { if (p) p->Release(); }
         
         void reset(T* p_) { if (p) p->Release(); p = p_; }
+
+        // Exchange ownership without changing either COM reference count.
+        void swap(ComPtrWrapper& other) noexcept
+        {
+            T* tmp = p;
+            p = other.p;
+            other.p = tmp;
+        }
         
         T& operator*() { return *p; }
         const T& operator*() const { return *p; }

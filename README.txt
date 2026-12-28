@@ -68,6 +68,23 @@ Initial state and cell-average bed elevations copy the nearest physical
 cell, including the corners. The solver then applies the selected boundary
 conditions (e.g. periodic exchange or sponge damping).
 
+Internal State textures store (w, hu, hv, Fr/mask). The reconstructed H
+texture still stores (hN, hE, hS, hW) in the alternating State/H slot.
+Using cell-center depth h = w - B, State alpha is -2 for h <= 0, -1 for a
+wet cell with four wet edge-sharing neighbors, and a nonnegative Froude
+number for a wet cell sharing an edge with a dry cell:
+    Fr = hypot(hu, hv) / (h_safe * sqrt(g * h_safe)),
+    h_safe = max(h, 1e-6 m).
+The denominator floor is diagnostic only; it does not change depth or
+momentum. The mask is initialized at t=0 and regenerated after boundary
+conditions (and scheduled bottom displacement, if any), including
+intermediate corrector states. The completed-step peak pass writes both
+peak history and the updated State, temporarily using the otherwise
+unused Xflux target; its texture/view/RTV ownership is then exchanged
+with the logical State slot. No new texture or full-grid copy is needed.
+The mask is not yet used to limit fluxes or alter the wet/dry scheme.
+
+
 * Geographic domain: supply nx, ny, minlon, minlat, dlon, dlat and
   bathymetry_file under [domain]. The first sample is (minlon,minlat);
   dlon and dlat are positive increments in degrees, east and north.

@@ -137,9 +137,11 @@ private:
     void applyDueRuptures(double time, int stateIndex);
     void uploadRuptureTerrain();
     void updatePeak(int stateIndex, bool resetDepth = false);
+    void refreshStateFrMask(int stateIndex);
+    void swapStateWithFluxScratch(int stateIndex);
     ID3D11Texture2D* peakStagingFor(ID3D11Texture2D* source);
     Coercri::ComPtrWrapper<ID3D11VertexShader> peakVertex;
-    Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel, peakResetDepthPixel;
+    Coercri::ComPtrWrapper<ID3D11PixelShader> peakPixel, peakResetDepthPixel, stateFrMaskPixel;
     std::vector<std::pair<double,std::string>> ruptureMaps;
     size_t nextRupture = 0;
     int ruptureEulerSteps = 0;
@@ -232,8 +234,10 @@ private:
 
 
     // Simulation texture slots (CPU resource arrays only; not HLSL registers).
-    // State A/B ping-pong between (w, hu, hv, unused) and reconstructed
-    // face depth H (hN, hE, hS, hW). Peak slots are RG32F; all others RGBA32F.
+    // State A/B ping-pong between (w, hu, hv, Fr/mask) and reconstructed
+    // face depth H (hN, hE, hS, hW). State.a: -2 dry, -1 wet interior,
+    // >=0 Froude number at the wet side of a wet/dry front.
+    // Peak slots are RG32F; all others RGBA32F.
     enum SimTextureSlot : int {
         TEX_STATE_A = 0,
         TEX_STATE_B = 1,

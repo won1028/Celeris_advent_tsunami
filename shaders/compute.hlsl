@@ -253,6 +253,8 @@ Texture2D<float3> txPass2Bottom : register( t20 );
 // .a = 4 (hc-flux)
 Texture2D<float4> txXFlux : register( t2 );
 Texture2D<float4> txYFlux : register( t3 );
+// R: mass diffusion; normal momentum channel: pressure + diffusion.
+// A: the same normal momentum diffusion alone, for one-sided surface slopes.
 Texture2D<float4> txXFluxG : register( t14 );
 Texture2D<float4> txYFluxG : register( t15 );
 
@@ -299,8 +301,8 @@ struct PASS_1_OUTPUT {
 struct PASS_2_OUTPUT {
     float4 xflux : SV_TARGET0;   // {Hx1, Hx2, Hx3, unused}
     float4 yflux : SV_TARGET1;   // {Hy1, Hy2, Hy3, unused}
-	float4 xfluxG : SV_TARGET2;   // {Hx1, Hx2, Hx3, unused}
-	float4 yfluxG : SV_TARGET3;   // {Hy1, Hy2, Hy3, unused}
+	float4 xfluxG : SV_TARGET2;   // {mass diffusion, x-pressure+x-momentum diffusion, y-momentum diffusion, x-momentum diffusion}
+	float4 yfluxG : SV_TARGET3;   // {mass diffusion, x-momentum diffusion, y-pressure+y-momentum diffusion, y-momentum diffusion}
 };
 
 struct PASS_2A_OUTPUT {
@@ -926,11 +928,16 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		0,
 		hW_east - h_here.g);
 
+    const float huJumpX = hW_east * uW_east - h_here.g * u_here.g;
 	output.xfluxG.g = NumericalFlux(aplus,
 		aminus,
 		(hW_east * (half_g * hW_east)),
 		(h_here.g * (half_g * h_here.g)),
-		(hW_east * uW_east - h_here.g * u_here.g));
+		huJumpX);
+
+    // Keep the original pressure+diffusion channel and also store diffusion
+    // alone, avoiding a pressure subtraction and FP32 cancellation in Pass 3.
+    output.xfluxG.a = NumericalFlux(aplus, aminus, 0.0f, 0.0f, huJumpX);
 
 	output.xfluxG.b = NumericalFlux(aplus,
 		aminus,
@@ -950,11 +957,14 @@ PASS_2_OUTPUT Pass2( VS_OUTPUT input )
 		0,
 		hS_north * uS_north - h_here.r * u_here.r);
 
+    const float hvJumpY = hS_north * vS_north - h_here.r * v_here.r;
 	output.yfluxG.b = NumericalFlux(bplus,
 		bminus,
 		hS_north * (half_g * hS_north),
 		h_here.r * (half_g * h_here.r),
-		hS_north * vS_north - h_here.r * v_here.r);
+		hvJumpY);
+
+    output.yfluxG.a = NumericalFlux(bplus, bminus, 0.0f, 0.0f, hvJumpY);
 
     // The same stored face flux is consumed by both adjacent cells in Pass 3.
     // Skip new reads for zero diffusion and skip neighbor/bed reads when the
@@ -1236,6 +1246,19 @@ float4 SimDiagnostics_XY( VSOut IN ) : SV_Target0
 }
 */
 
+// Difference in surface elevation across one full cell spacing. Do not
+// sample the dry cell's w (usually its bed, not a physical water surface).
+// For a front cell with a dry minus neighbor use forward difference;
+// with a dry plus neighbor use backward difference. Both dry -> zero.
+float WetDrySurfaceDelta(float wMinus, float wHere, float wPlus, bool dryMinus, bool dryPlus)
+{
+    if (dryMinus)
+        return dryPlus ? 0.0f : wPlus - wHere;
+    if (dryPlus)
+        return wHere - wMinus;
+    return 0.5f * (wPlus - wMinus);
+}
+
 // Pass 3 -- Do timestep and calculate new w_bar, hu_bar, hv_bar.
 //
 // t0: txState
@@ -1418,18 +1441,55 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 	float friction_ = FrictionCalc(in_state_here.g, in_state_here.b, h);
 
+    // In the regular wet stencil retain the original conservative pressure
+    // flux divergence plus bed source, including the effective wet depths.
+    float hydroSourceX = -g * one_over_dx_sph * hx * (B_here.g - BX_west);
+    float hydroSourceY = -g_over_dy * hy * (B_here.r - BY_south);
 
+    // At a wet-side front only, replace that directional pressure+bed pair
+    // by -g*h_eff*dw/ds using the wet neighbor. The dry center itself has no
+    // physical center-surface slope; leave its existing wetting scheme intact.
+    // Select the separately stored normal momentum diffusion on BOTH faces
+    // of the modified axis, so pressure is not counted a second time.
+    [branch]
+    if (in_state_here.a == (float)MASK_FRONT)
+    {
+        const bool dryWest = in_state_left.a == (float)MASK_DRY;
+        const bool dryEast = in_state_right.a == (float)MASK_DRY;
+        const bool drySouth = in_state_down.a == (float)MASK_DRY;
+        const bool dryNorth = in_state_up.a == (float)MASK_DRY;
+
+        if (dryWest || dryEast)
+        {
+            const float dwX = WetDrySurfaceDelta(
+                in_state_left.r, in_state_here.r, in_state_right.r,
+                dryWest, dryEast);
+            hydroSourceX = -g * one_over_dx_sph * hx * dwX;
+            xfluxG_west.g = xfluxG_west.a;
+            xfluxG_here.g = xfluxG_here.a;
+        }
+
+        if (drySouth || dryNorth)
+        {
+            const float dwY = WetDrySurfaceDelta(
+                in_state_down.r, in_state_here.r, in_state_up.r,
+                drySouth, dryNorth);
+            hydroSourceY = -g_over_dy * hy * dwY;
+            yfluxG_south.b = yfluxG_south.a;
+            yfluxG_here.b = yfluxG_here.a;
+        }
+    }
 
 	// jewon spherical coordinates
 	float4 source_term = float4(
 			continuity_metric,
 			metric_x // metric source
-				- g * one_over_dx_sph * hx * (B_here.g - BX_west) // bottom grad
+				+ hydroSourceX
 				- in_state_here.g * friction_ // friction
 				//+ coriolis * in_state_here.b // coriolis
 				,
 			metric_y // metric source
-				- g_over_dy * hy * (B_here.r - BY_south) // bottom grad
+				+ hydroSourceY
 				- in_state_here.b * friction_ // friction
 				//- coriolis * in_state_here.g // coriolis
 				,

@@ -71,6 +71,12 @@
  * Case 5 : Liu (2019) : Circle
  */
 
+// Selected by the host from model.grid at shader compilation time.
+// Keep Spherical as the default for standalone shader compilation.
+#ifndef SPHERICAL_GRID
+#define SPHERICAL_GRID 1
+#endif
+
 cbuffer SimConstBuffer : register( b0 )
 {
     // THETA = parameter for minmod limiter. between 1 and 2 inclusive.
@@ -185,11 +191,18 @@ Texture2D<float3> txBottom : register( t1 );
 // .g = seclat
 // .b = tanlat
 // .a = coriolis
+#if SPHERICAL_GRID
 Texture2D<float4> txMetric : register( t18 );
+#endif
 
 float4 LoadMetric(int row)
 {
+#if SPHERICAL_GRID
 	return txMetric.Load(int3(row, 0, 0));
+#else
+	// No metric resource is allocated or sampled in the Cartesian shader.
+	return float4(1.0f, 1.0f, 0.0f, 0.0f);
+#endif
 }
 
 // .r = w_bar
@@ -1251,8 +1264,14 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 
 	if (use_bouss)
 	{
+#if SPHERICAL_GRID
 		const float sectan_over_R = seclat * tanlat / earth_radius;
 		const float sec_1p2tan2_over_R2 = seclat * (1.0f + 2.0f * tanlat * tanlat) / (earth_radius * earth_radius);
+#else
+		// Setting tanlat to zero alone would leave a 1/R^2 term.
+		const float sectan_over_R = 0.0f;
+		const float sec_1p2tan2_over_R2 = 0.0f;
+#endif
 
 		//d stencil
 		//must pass d as a resource. redundant calculation
@@ -1324,7 +1343,9 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 		const float Psi1y = Bcoef_g * (d3_here) * (
 							(eta_up_up - 2*eta_up + 2*eta_down - eta_down_down) * (0.5f * one_over_d3y)
 							+ (eta_up_right + eta_up_left - 2*eta_up + 2*eta_down - eta_down_right - eta_down_left) * (0.5f*one_over_dy*one_over_d2x_sph) // xxy
+#if SPHERICAL_GRID
 							+ 2.0f * seclat * seclat * tanlat / earth_radius * eta_by_dx_dx // xx
+#endif
 							);
 		// const float Psi1y = Bcoef_g * (d3_here) * ((eta_up_up - 2*eta_up + 2*eta_down - eta_down_down)*(0.5f*one_over_d3y)
 		// 					+ (eta_up_right + eta_up_left - 2*eta_up + 2*eta_down - eta_down_right - eta_down_left) * (0.5f*one_over_dy*one_over_d2x_sph));
@@ -1339,11 +1360,13 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	float metric_x = 0.0f;
 	float metric_y = 0.0f;
 
+#if SPHERICAL_GRID
 	if (h > 0.0f) {
 		continuity_metric = in_state_here.b * tanlat / earth_radius;
 		metric_x = 2.0f * h * u * v * tanlat / earth_radius;
 		metric_y = -h * (u * u - v * v) * tanlat / earth_radius;
 	}
+#endif
 
 	float friction_ = FrictionCalc(in_state_here.g, in_state_here.b, h);
 
@@ -2322,7 +2345,7 @@ GET_STATS_OUTPUT GetStats( VS_OUTPUT input )
             max_u2v2 = max(max_u2v2, u2v2);
             max_h = max(max_h, h);
 
-			const float seclat = txMetric.Load(idx2.y).g;
+			const float seclat = LoadMetric(idx2.y).g;
 			const float one_over_dx_sph = abs(seclat) * one_over_dx;
 
 			max_cfl = max(max_cfl, (abs(u) + c) * one_over_dx_sph);

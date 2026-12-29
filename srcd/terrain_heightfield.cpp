@@ -835,7 +835,8 @@ void UpdateTerrainHeightfield(bool sourceReady){
 
     g_terrain_heightfield.reset(new TerrainEntry[pitch * (ny + 4)]);
     g_bottom.reset(new BottomEntry[pitch * (ny + 4)]);
-    g_metric.reset(new MetricEntry[ny + 4]);
+    // The Cartesian shader uses compile-time neutral metric values.
+    g_metric.reset(initSetting.isCartesianGrid ? nullptr : new MetricEntry[ny + 4]);
 
     // BX(i,j) = 0.5 * (B(i+1/2, j-1/2) + B(i+1/2, j+1/2))
     // BY(i,j) = 0.5 * (B(i-1/2, j+1/2) + B(i+1/2, j+1/2))
@@ -860,55 +861,44 @@ void UpdateTerrainHeightfield(bool sourceReady){
 
     extendGhostBottomAverages(nx, ny);
 
-    progress.next("Building spherical metric and Coriolis fields...");
-    // 6) fill metric entries
-    for (int j = 0; j < ny + 4; ++j) {
-        MetricEntry& m = g_metric[j];
+    if (!initSetting.isCartesianGrid) {
+        progress.next("Building spherical metric and Coriolis fields...");
+        // 6) fill metric entries
+        for (int j = 0; j < ny + 4; ++j) {
+            MetricEntry& m = g_metric[j];
 
-        // Cartesian grid switch:
-        // - dx_global_sph = coslat * dx_global -> dx_global
-        // - one_over_dx_sph = seclat * one_over_dx -> one_over_dx
-        // - spherical source terms using tanlat -> 0
-        // - Coriolis source terms -> 0
-        if (initSetting.isCartesianGrid) {
-            m.coslat   = 1.0f;
-            m.seclat   = 1.0f;
-            m.tanlat   = 0.0f;
-            m.coriolis = 0.0f;
-            continue;
-        }
+            if (g_geo_valid) {
+                double lon_deg = 0.0;
+                double lat_deg = 0.0;
 
-        if (g_geo_valid) {
-            double lon_deg = 0.0;
-            double lat_deg = 0.0;
+                if (TerrainGetCellLonLat(2, j, lon_deg, lat_deg)) {
+                    const double PI = std::acos(-1.0);
+                    const double OMEGA = 7.2921150e-5;   // rad/s
+                    const double lat_rad = lat_deg * (PI / 180.0);
 
-            if (TerrainGetCellLonLat(2, j, lon_deg, lat_deg)) {
-                const double PI = std::acos(-1.0);
-                const double OMEGA = 7.2921150e-5;   // rad/s
-                const double lat_rad = lat_deg * (PI / 180.0);
+                    double coslat = std::cos(lat_rad);
 
-                double coslat = std::cos(lat_rad);
+                    const double cos_eps = 1.0e-6;
+                    if (std::fabs(coslat) < cos_eps) {
+                        coslat = (coslat >= 0.0) ? cos_eps : -cos_eps;
+                    }
 
-                const double cos_eps = 1.0e-6;
-                if (std::fabs(coslat) < cos_eps) {
-                    coslat = (coslat >= 0.0) ? cos_eps : -cos_eps;
+                    m.coslat   = (float)coslat;
+                    m.seclat   = (float)(1.0 / coslat);
+                    m.tanlat   = (float)std::tan(lat_rad);
+                    m.coriolis = (float)(2.0 * OMEGA * std::sin(lat_rad));
+                } else {
+                    m.coslat   = 1.0f;
+                    m.seclat   = 1.0f;
+                    m.tanlat   = 0.0f;
+                    m.coriolis = 0.0f;
                 }
-
-                m.coslat   = (float)coslat;
-                m.seclat   = (float)(1.0 / coslat);
-                m.tanlat   = (float)std::tan(lat_rad);
-                m.coriolis = (float)(2.0 * OMEGA * std::sin(lat_rad));
             } else {
                 m.coslat   = 1.0f;
                 m.seclat   = 1.0f;
                 m.tanlat   = 0.0f;
                 m.coriolis = 0.0f;
             }
-        } else {
-            m.coslat   = 1.0f;
-            m.seclat   = 1.0f;
-            m.tanlat   = 0.0f;
-            m.coriolis = 0.0f;
         }
     }
 

@@ -197,17 +197,21 @@ float4 LoadMetric(int row)
 // .b = hv_bar
 // .a = wet/dry mask: -1 fully wet, 0 wet-side front, 1 dry (stored as FP32)
 Texture2D<float4> txState : register( t0 );
+
 static const int MASK_WET   = -1;
 static const int MASK_FRONT =  0;
 static const int MASK_DRY   =  1;
-// Maximum vector Froude number at wet/dry reconstructed faces.
-// Tune this value for cases with physically supercritical inundation.
 static const float FR_FACE_MAX = 1.0f;
-// Optional nonconservative wet-front cleanup for the NLSW solver.
 static const bool REMOVE_WETDRY_ISLANDS = true;
-// RG32F: effective reconstructed mean depths (hx, hy) for Pass 3.
+
+// .r = hx
+// .g = hy
+// Note: effective reconstructed mean depths for Pass 3.
 Texture2D<float2> txEffectiveDepth : register(t13);
-// RG32F peak history: (eta_max, h_max)
+
+// .r = eta_max
+// .g = h_max
+// Note: peak history
 Texture2D<float2> txPeak : register(t17);
 
 // .r = dU1_dt (for w)
@@ -252,7 +256,7 @@ Texture2D<float3> txPass2Bottom : register( t20 );
 // .r = 1 (w-flux)
 // .g = 2 (hu-flux)
 // .b = 3 (hv-flux)
-// .a = 4 (hc-flux)
+// .a = (unused)
 Texture2D<float4> txXFlux : register( t2 );
 Texture2D<float4> txYFlux : register( t3 );
 // R: mass diffusion; normal momentum channel: pressure + diffusion.

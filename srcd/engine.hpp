@@ -254,22 +254,22 @@ private:
         TEX_PEAK_B  = 9,
 
         // Predictor input state and rotating derivative history.
-        TEX_CURRENT_STATE   = 10,
+        TEX_CURRENT_STATE   = 10, // Corrector only.
         TEX_GRAD_OLD        = 11,
         TEX_GRAD_OLD_OLD    = 12,
         TEX_GRAD_SCRATCH    = 13,
-        TEX_GRAD_PREDICTED  = 14,
+        TEX_GRAD_PREDICTED  = 14, // Corrector only.
 
         // F/G star history (F*, G*, unused, time). BSNQ only.
         TEX_FG_OLD          = 15,
         TEX_FG_OLD_OLD      = 16,
         TEX_FG_SCRATCH      = 17,
-        TEX_FG_PREDICTED    = 18,
+        TEX_FG_PREDICTED    = 18, // BSNQ + corrector only.
 
         TEX_RESERVED        = 19, // Not allocated.
 
         TEX_EFFECTIVE_DEPTH = 20, // RG32F: (hx, hy)
-        NUM_OF_TEXTURES     = 21  // Slot count; 16 NLSW / 20 BSNQ allocated.
+        NUM_OF_TEXTURES     = 21  // Slot count; 14-16 NLSW / 17-20 BSNQ allocated.
     };
 
     // Preserve the existing two-slot state cycle without hard-coded indices.

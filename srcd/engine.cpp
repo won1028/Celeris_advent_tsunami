@@ -52,6 +52,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <vector>
+#include <array>
 #include <utility>
 
 #include "coercri/dx11/core/dx_error.hpp"
@@ -329,24 +330,21 @@ namespace {
         return divide_by_h * hu;
     }
 
-    // Both selections are fixed when compiling the simulation shaders.
-    const D3D_SHADER_MACRO* SimulationShaderDefines()
+    bool CorrectorEnabled()
     {
-        static const D3D_SHADER_MACRO sphericalNLSW[] = {
-            {"SPHERICAL_GRID", "1"}, {"ENABLE_BSNQ", "0"}, {nullptr, nullptr}
-        };
-        static const D3D_SHADER_MACRO sphericalBSNQ[] = {
-            {"SPHERICAL_GRID", "1"}, {"ENABLE_BSNQ", "1"}, {nullptr, nullptr}
-        };
-        static const D3D_SHADER_MACRO cartesianNLSW[] = {
-            {"SPHERICAL_GRID", "0"}, {"ENABLE_BSNQ", "0"}, {nullptr, nullptr}
-        };
-        static const D3D_SHADER_MACRO cartesianBSNQ[] = {
-            {"SPHERICAL_GRID", "0"}, {"ENABLE_BSNQ", "1"}, {nullptr, nullptr}
-        };
-        if (initSetting.isCartesianGrid)
-            return initSetting.isBoussinesq ? cartesianBSNQ : cartesianNLSW;
-        return initSetting.isBoussinesq ? sphericalBSNQ : sphericalNLSW;
+        return initSetting.correctionStepsNum > 0;
+    }
+
+    // Coordinate, equation and corrector choices are fixed for the simulation
+    // shader and GPU resource lifetime (until the next remesh).
+    std::array<D3D_SHADER_MACRO, 4> SimulationShaderDefines()
+    {
+        return {{
+            {"SPHERICAL_GRID", initSetting.isCartesianGrid ? "0" : "1"},
+            {"ENABLE_BSNQ", initSetting.isBoussinesq ? "1" : "0"},
+            {"ENABLE_CORRECTOR", CorrectorEnabled() ? "1" : "0"},
+            {nullptr, nullptr}
+        }};
     }
 
     void CompileShader(const char *filename,
@@ -1929,6 +1927,7 @@ void ShallowWaterEngine::timestep()
         recordGaugeSnapshot(m_psSimTexture[sim_idx].get(), 0, 0);
 
     // Get some resource pointers
+    const bool useCorrector = CorrectorEnabled();
     ID3D11Buffer * cst_buf = m_psSimConstantBuffer.get();
 
     ID3D11ShaderResourceView * bottom_tex = m_psBottomTextureView.get();
@@ -1937,7 +1936,6 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView * old_state_tex = m_psSimTextureView[sim_idx].get();
 	ID3D11ShaderResourceView * old_gradients_tex = m_psSimTextureView[old_index].get();
 	ID3D11ShaderResourceView * old_old_gradients_tex = m_psSimTextureView[old_old_index].get();
-	ID3D11ShaderResourceView * predicted_gradients_tex = m_psSimTextureView[predicted_index].get();
 	ID3D11ShaderResourceView * scratch_gradients_tex = m_psSimTextureView[scratch_index].get();
 	ID3D11ShaderResourceView * st_RHS_tex = st_psRHSTextureView.get();
 	ID3D11ShaderResourceView * u_tex = m_psSimTextureView[TEX_U].get();
@@ -1952,7 +1950,6 @@ void ShallowWaterEngine::timestep()
     ID3D11RenderTargetView * old_gradients_target = m_psSimRenderTargetView[old_index].get();
 	ID3D11RenderTargetView * old_old_gradients_target = m_psSimRenderTargetView[old_old_index].get();
     ID3D11RenderTargetView * scratch_gradients_target = m_psSimRenderTargetView[scratch_index].get();
-	ID3D11RenderTargetView * predicted_gradients_target = m_psSimRenderTargetView[predicted_index].get();
 	ID3D11RenderTargetView * st_RHS_target = st_psRHSRenderTargetView.get();
     ID3D11RenderTargetView * u_target = m_psSimRenderTargetView[TEX_U].get();
     ID3D11RenderTargetView * v_target = m_psSimRenderTargetView[TEX_V].get();
@@ -2123,9 +2120,10 @@ void ShallowWaterEngine::timestep()
 	context->PSSetShaderResources(15, 1, &yfluxG_tex); // SOON
     if (!initSetting.isCartesianGrid)
         context->PSSetShaderResources(18, 1, &metric_tex);
-	if(timeScheme == corrector)
-	{
-		context->PSSetShaderResources(10, 1, &predicted_gradients_tex);
+    if (useCorrector && timeScheme == corrector)
+    {
+        ID3D11ShaderResourceView* predicted_gradients_tex = m_psSimTextureView[predicted_index].get();
+        context->PSSetShaderResources(10, 1, &predicted_gradients_tex);
         if (initSetting.isBoussinesq) {
             ID3D11ShaderResourceView* fgPredicted = m_psSimTextureView[F_G_star_predicted_index].get();
             context->PSSetShaderResources(11, 1, &fgPredicted);
@@ -2136,7 +2134,8 @@ void ShallowWaterEngine::timestep()
 
     context->Draw(6, 0);
 
-	if (timeScheme == predictor || timeScheme == predictor_adaptive){
+    // Only a subsequent corrector consumes these predictor snapshots.
+    if (useCorrector && (timeScheme == predictor || timeScheme == predictor_adaptive)) {
 		context->CopyResource(m_psSimTexture[predicted_index].get(),
 							  m_psSimTexture[scratch_index].get());
         if (initSetting.isBoussinesq) {
@@ -2561,7 +2560,7 @@ void ShallowWaterEngine::timestep()
 
 	if (ruptureEulerSteps > 0) --ruptureEulerSteps;
     if (timestep_count >= 2 && ruptureEulerSteps == 0) {
-		if (correction_steps_count == initSetting.correctionStepsNum)
+		if (!useCorrector || correction_steps_count == initSetting.correctionStepsNum)
 		{
 			timeScheme = initSetting.time_scheme;
 			correction_steps_count = 0;
@@ -3643,29 +3642,30 @@ void ShallowWaterEngine::createShadersAndInputLayout()
     m_psInputLayout.reset(input_layout);
 
 	std::string compute_hlsl = initSetting.exePath + "/shaders/compute.hlsl";
+    const auto shaderDefines = SimulationShaderDefines();
 
 	// ColumnSumReduce is used to superpose sinwaves to generate irregular waves.
-	CreatePixelShader(device, compute_hlsl.c_str(), "ColumnSumReduce", m_psColumnSumReduceShader, 0, SimulationShaderDefines());
-	CreatePixelShader(device, compute_hlsl.c_str(), "RowSumReduce", m_psRowSumReduceShader, 0, SimulationShaderDefines());
+	CreatePixelShader(device, compute_hlsl.c_str(), "ColumnSumReduce", m_psColumnSumReduceShader, 0, shaderDefines.data());
+	CreatePixelShader(device, compute_hlsl.c_str(), "RowSumReduce", m_psRowSumReduceShader, 0, shaderDefines.data());
 
-    CreateVertexShader(device, compute_hlsl.c_str(), "SimVertexShader", bytecode, m_psSimVertexShader, SimulationShaderDefines());
-    CreatePixelShader(device, compute_hlsl.c_str(), "Pass1", m_psSimPixelShader[0], 0, SimulationShaderDefines());
-    CreatePixelShader(device, compute_hlsl.c_str(), "Pass2", m_psSimPixelShader[1], 0, SimulationShaderDefines());
-    CreatePixelShader(device, compute_hlsl.c_str(), "Pass3Predictor", m_psSimPixelShader[2], 0, SimulationShaderDefines());
+    CreateVertexShader(device, compute_hlsl.c_str(), "SimVertexShader", bytecode, m_psSimVertexShader, shaderDefines.data());
+    CreatePixelShader(device, compute_hlsl.c_str(), "Pass1", m_psSimPixelShader[0], 0, shaderDefines.data());
+    CreatePixelShader(device, compute_hlsl.c_str(), "Pass2", m_psSimPixelShader[1], 0, shaderDefines.data());
+    CreatePixelShader(device, compute_hlsl.c_str(), "Pass3Predictor", m_psSimPixelShader[2], 0, shaderDefines.data());
     Coercri::ComPtrWrapper<ID3DBlob> peakBytecode;
-    CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex, SimulationShaderDefines());
+    CreateVertexShader(device, compute_hlsl.c_str(), "PeakFullscreen", peakBytecode, peakVertex, shaderDefines.data());
     CreatePixelShader(device, compute_hlsl.c_str(),
         initSetting.okada_enabled && initSetting.okadaBottomDeform ?
-            "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel, 0, SimulationShaderDefines());
-    CreatePixelShader(device, compute_hlsl.c_str(), "PeakResetDepth", peakResetDepthPixel, 0, SimulationShaderDefines());
-    CreatePixelShader(device, compute_hlsl.c_str(), "StateWetDryMask", stateWetDryMaskPixel, 0, SimulationShaderDefines());
+            "PeakUpdateMovingBottom" : "PeakUpdate", peakPixel, 0, shaderDefines.data());
+    CreatePixelShader(device, compute_hlsl.c_str(), "PeakResetDepth", peakResetDepthPixel, 0, shaderDefines.data());
+    CreatePixelShader(device, compute_hlsl.c_str(), "StateWetDryMask", stateWetDryMaskPixel, 0, shaderDefines.data());
 
 	if (initSetting.isBoussinesq){ // jewon removeing SRV RTV for boussinesq shaders
-	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader, 0, SimulationShaderDefines());
-	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicReduceDx", st_psCyclicReduceDx_PixelShader, 0, SimulationShaderDefines());
-	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicReduceDy", st_psCyclicReduceDy_PixelShader, 0, SimulationShaderDefines());
-	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicSubstituteXx", st_psCyclicSubstituteXx_PixelShader, 0, SimulationShaderDefines());
-	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicSubstituteXy", st_psCyclicSubstituteXy_PixelShader, 0, SimulationShaderDefines());
+	CreatePixelShader(device, compute_hlsl.c_str(), "CopyFromXxAndXy", st_psCopyFromXxandXyPixelShader, 0, shaderDefines.data());
+	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicReduceDx", st_psCyclicReduceDx_PixelShader, 0, shaderDefines.data());
+	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicReduceDy", st_psCyclicReduceDy_PixelShader, 0, shaderDefines.data());
+	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicSubstituteXx", st_psCyclicSubstituteXx_PixelShader, 0, shaderDefines.data());
+	CreatePixelShader(device, compute_hlsl.c_str(), "CyclicSubstituteXy", st_psCyclicSubstituteXy_PixelShader, 0, shaderDefines.data());
 	} else {  // jewon removeing SRV RTV for boussinesq shaders
 		st_psCopyFromXxandXyPixelShader.reset(nullptr); // jewon
 		st_psCyclicReduceDx_PixelShader.reset(nullptr); // jewon
@@ -3673,9 +3673,9 @@ void ShallowWaterEngine::createShadersAndInputLayout()
 		st_psCyclicSubstituteXx_PixelShader.reset(nullptr); // jewon
 		st_psCyclicSubstituteXy_PixelShader.reset(nullptr); // jewon
 	}
-	CreatePixelShader(device, compute_hlsl.c_str(), "AddSolitaryWave", m_psAddSolitaryWaveShader, 0, SimulationShaderDefines());
+	CreatePixelShader(device, compute_hlsl.c_str(), "AddSolitaryWave", m_psAddSolitaryWaveShader, 0, shaderDefines.data());
 
-    CreatePixelShader(device, compute_hlsl.c_str(), "GetStats", m_psGetStatsPixelShader, 0, SimulationShaderDefines());
+    CreatePixelShader(device, compute_hlsl.c_str(), "GetStats", m_psGetStatsPixelShader, 0, shaderDefines.data());
 
 	createBoundaryShadersInit();
 
@@ -3698,25 +3698,26 @@ void ShallowWaterEngine::createBoundaryShadersInit(){
 
 
 	std::string compute_hlsl = initSetting.exePath + "/shaders/compute.hlsl";
+    const auto shaderDefines = SimulationShaderDefines();
 
 	if(initSetting.northBoundary.hasChanged){
 		std::string northBoundary = "NorthBoundary" + initSetting.northBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), northBoundary.c_str(), m_psBoundaryPixelShader[0], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), northBoundary.c_str(), m_psBoundaryPixelShader[0], 0, shaderDefines.data());
 		initSetting.northBoundary.hasChanged = false;
 	}
 	if(initSetting.eastBoundary.hasChanged){
 		std::string eastBoundary = "EastBoundary" + initSetting.eastBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), eastBoundary.c_str(), m_psBoundaryPixelShader[1], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), eastBoundary.c_str(), m_psBoundaryPixelShader[1], 0, shaderDefines.data());
 		initSetting.eastBoundary.hasChanged = false;
 	}
 	if(initSetting.southBoundary.hasChanged){
 		std::string southBoundary = "SouthBoundary" + initSetting.southBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), southBoundary.c_str(), m_psBoundaryPixelShader[2], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), southBoundary.c_str(), m_psBoundaryPixelShader[2], 0, shaderDefines.data());
 		initSetting.southBoundary.hasChanged = false;
 	}
 	if(initSetting.westBoundary.hasChanged){
 		std::string westBoundary = "WestBoundary" + initSetting.westBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), westBoundary.c_str(), m_psBoundaryPixelShader[3], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), westBoundary.c_str(), m_psBoundaryPixelShader[3], 0, shaderDefines.data());
 		initSetting.westBoundary.hasChanged = false;
 	}
 }
@@ -3724,10 +3725,11 @@ void ShallowWaterEngine::createBoundaryShadersInit(){
 void ShallowWaterEngine::createBoundaryShaders(){
 
 	std::string compute_hlsl = initSetting.exePath + "/shaders/compute.hlsl";
+    const auto shaderDefines = SimulationShaderDefines();
 
 	if(initSetting.northBoundary.hasChanged){
 		std::string northBoundary = "NorthBoundary" + initSetting.northBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), northBoundary.c_str(), m_psBoundaryPixelShader[0], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), northBoundary.c_str(), m_psBoundaryPixelShader[0], 0, shaderDefines.data());
 
 		if (initSetting.northBoundary.type == "IrregularWaves"){
 			fillIrregularWavesDataConstantBuffer ("NORTH");
@@ -3738,7 +3740,7 @@ void ShallowWaterEngine::createBoundaryShaders(){
 	}
 	if(initSetting.eastBoundary.hasChanged){
 		std::string eastBoundary = "EastBoundary" + initSetting.eastBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), eastBoundary.c_str(), m_psBoundaryPixelShader[1], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), eastBoundary.c_str(), m_psBoundaryPixelShader[1], 0, shaderDefines.data());
 
 		if (initSetting.eastBoundary.type == "IrregularWaves"){
 			fillIrregularWavesDataConstantBuffer ("EAST");
@@ -3749,7 +3751,7 @@ void ShallowWaterEngine::createBoundaryShaders(){
 	}
 	if(initSetting.southBoundary.hasChanged){
 		std::string southBoundary = "SouthBoundary" + initSetting.southBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), southBoundary.c_str(), m_psBoundaryPixelShader[2], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), southBoundary.c_str(), m_psBoundaryPixelShader[2], 0, shaderDefines.data());
 
 		if (initSetting.southBoundary.type == "IrregularWaves"){
 			fillIrregularWavesDataConstantBuffer ("SOUTH");
@@ -3760,7 +3762,7 @@ void ShallowWaterEngine::createBoundaryShaders(){
 	}
 	if(initSetting.westBoundary.hasChanged){
 		std::string westBoundary = "WestBoundary" + initSetting.westBoundary.type;
-		CreatePixelShader(device, compute_hlsl.c_str(), westBoundary.c_str(), m_psBoundaryPixelShader[3], 0, SimulationShaderDefines());
+		CreatePixelShader(device, compute_hlsl.c_str(), westBoundary.c_str(), m_psBoundaryPixelShader[3], 0, shaderDefines.data());
 
 		if (initSetting.westBoundary.type == "IrregularWaves"){
 			fillIrregularWavesDataConstantBuffer ("WEST");
@@ -4537,9 +4539,14 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
     sd.pSysMem = &ic[0];
     sd.SysMemPitch = (nx+4) * 4 * sizeof(float);
 
+    const bool useCorrector = CorrectorEnabled();
     for (int i = 0; i < NUM_OF_TEXTURES; ++i) {
         const bool fgStarSlot = i >= TEX_FG_OLD && i <= TEX_FG_PREDICTED;
-        if (i == TEX_RESERVED || (fgStarSlot && !initSetting.isBoussinesq)) {
+        const bool correctorSlot = i == TEX_CURRENT_STATE ||
+                                   i == TEX_GRAD_PREDICTED ||
+                                   i == TEX_FG_PREDICTED;
+        if (i == TEX_RESERVED || (fgStarSlot && !initSetting.isBoussinesq) ||
+            (correctorSlot && !useCorrector)) {
             // Keep slot indices stable and release stale optional resources on remesh.
             m_psSimRenderTargetView[i].reset(nullptr);
             m_psSimTextureView[i].reset(nullptr);

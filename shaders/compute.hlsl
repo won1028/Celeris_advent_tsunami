@@ -71,13 +71,16 @@
  * Case 5 : Liu (2019) : Circle
  */
 
-// Selected by the host from model.grid and model.type at shader compilation.
-// Standalone compilation defaults to Spherical NLSW.
+// Selected by the host from model.grid, model.type and model.correction_steps.
+// Standalone compilation defaults to Spherical NLSW without a corrector.
 #ifndef SPHERICAL_GRID
 #define SPHERICAL_GRID 1
 #endif
 #ifndef ENABLE_BSNQ
 #define ENABLE_BSNQ 0
+#endif
+#ifndef ENABLE_CORRECTOR
+#define ENABLE_CORRECTOR 0
 #endif
 
 cbuffer SimConstBuffer : register( b0 )
@@ -246,12 +249,14 @@ Texture2D<float4> F_G_star_oldGradients : register( t8 );
 Texture2D<float4> F_G_star_oldOldGradients : register( t9 );
 #endif
 
+#if ENABLE_CORRECTOR
 Texture2D<float4> predictedGradients : register( t10 );
 #if ENABLE_BSNQ
 Texture2D<float4> F_G_star_predictedGradients : register( t11 );
 #endif
 
 Texture2D<float4> current_state : register( t12 );
+#endif
 
 // .r = h_bar
 // .g = D1x (to find hu_bar)
@@ -1495,7 +1500,11 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 		hvOut = myCoefMaty.r * in_state_down.b + myCoefMaty.g * in_state_here.b + myCoefMaty.b * in_state_up.b +
 			dt * d_by_dt.b; // FG_Star is neglected
 	}
-	else if (timeScheme == 1 || timeScheme == 2 || timeScheme == 3) // if time scheme is preditor or corrector
+	else if (timeScheme == 1
+#if ENABLE_CORRECTOR
+             || timeScheme == 2
+#endif
+             || timeScheme == 3) // predictor, optional corrector, or adaptive predictor
 	{
 		const float4 oldies = oldGradients.Load(idx).rgba;
 		const float4 oldOldies = oldOldGradients.Load(idx).rgba;
@@ -1548,6 +1557,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 #endif
 				;
 		}
+#if ENABLE_CORRECTOR
 		else if (timeScheme == 2) // if time scheme is corrector
 		{
 			const float4 current_state_here = current_state.Load(idx).rgba;   // w, hu and hv (cell avgs, evaluated here)
@@ -1594,13 +1604,18 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
             }
 #endif
 		}
+#endif
 	}
 
 #if !ENABLE_BSNQ
     // Euler / (adaptive) predictor advance directly from txState.
     // Keep the Boussinesq cyclic-reduction path unchanged: its Pass 3
     // momentum is not yet the final conserved momentum.
-    if (REMOVE_WETDRY_ISLANDS && timeScheme != 2)
+    if (REMOVE_WETDRY_ISLANDS
+#if ENABLE_CORRECTOR
+        && timeScheme != 2
+#endif
+        )
     {
         RemoveWetDryIsland(in_state_here.a,
             in_state_left.ra, in_state_right.ra,

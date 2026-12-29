@@ -185,7 +185,6 @@ private:
     Coercri::ComPtrWrapper<ID3D11PixelShader> m_psSimPixelShader[3], m_psGetStatsPixelShader;
     Coercri::ComPtrWrapper<ID3D11PixelShader> st_psCopyFromXxandXyPixelShader, st_psCyclicReduceDx_PixelShader, st_psCyclicSubstituteXx_PixelShader;
 	Coercri::ComPtrWrapper<ID3D11PixelShader> st_psCyclicReduceDy_PixelShader, st_psCyclicSubstituteXy_PixelShader;
-	Coercri::ComPtrWrapper<ID3D11PixelShader> m_psLaxWendroffPixelShader;
     Coercri::ComPtrWrapper<ID3D11PixelShader> m_psBoundaryPixelShader[4];
 	Coercri::ComPtrWrapper<ID3D11PixelShader> m_psAddSolitaryWaveShader;
 	Coercri::ComPtrWrapper<ID3D11PixelShader> m_psColumnSumReduceShader, m_psRowSumReduceShader;
@@ -228,9 +227,6 @@ private:
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psBottomTextureView;
     Coercri::ComPtrWrapper<ID3D11Texture2D> m_psMetricTexture; // jewon
     Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psMetricTextureView; // jewon
-    Coercri::ComPtrWrapper<ID3D11Texture2D>        m_psApmTexture; // jewon txt
-    Coercri::ComPtrWrapper<ID3D11ShaderResourceView> m_psApmTextureView; // jewon txt
-    Coercri::ComPtrWrapper<ID3D11RenderTargetView>   m_psApmRenderTargetView; // jewon txt
 
 
     // Simulation texture slots (CPU resource arrays only; not HLSL registers).
@@ -288,15 +284,11 @@ private:
 
 	int sim_idx;
 	bool bootstrap_needed;
-	bool firstTimeStep;
-	bool secondTimeStep;
 	TimeIntegrationScheme timeScheme;
 
 	int timestep_count;
 	int correction_steps_count;
 
-	float realworld_timestep;
-	float myDelay;
 	int old_index, old_old_index, scratch_index, predicted_index;
 
 	int F_G_star_old_index, F_G_star_old_old_index, F_G_star_scratch_index, F_G_star_predicted_index;

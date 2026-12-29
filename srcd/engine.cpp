@@ -60,7 +60,6 @@
 #include "coercri/gfx/pixel_array.hpp"
 
 #include "boost/scoped_array.hpp"
-#include "coercri/timer/generic_timer.hpp"
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -92,11 +91,6 @@
 #ifdef far
 #undef far
 #endif
-
-// Turning off USE_KP07 activates an experimental Lax-Wendroff solver.
-// Unfortunately this is buggy and unstable currently, so leaving USE_KP07
-// on is recommended.
-#define USE_KP07
 
 // Debugging switches
 //#define DUMP_TO_FILE
@@ -1232,16 +1226,6 @@ namespace {
 		}
 	}
 
-    void SeaWaveSettings(char c, float &sa, float &skx, float &sky, float &so)
-    {
-        using std::string;
-        sa = GetSetting(string("sa") + c);
-        float k = GetSetting(string("sk") + c);
-        float kdir = GetSetting(string("sk") + c + "_dir");
-        skx = k * std::cos(kdir);
-        sky = k * std::sin(kdir);
-        so = GetSetting(string("so") + c);
-    }
 
 }
 
@@ -1898,22 +1882,6 @@ void ShallowWaterEngine::timestep()
 	if (debug_flag) return;
 #endif
     /////////////////////////////////////
-    /*
-	boost::shared_ptr<Coercri::Timer> timer(new Coercri::GenericTimer);
-
-	float tr=GetSetting("time_ratio");
-	float ta=GetSetting("time_acceleration");
-	float myAlpha=(tr-ta);
-	if (myAlpha<1){
-		myAlpha=abs(myAlpha)*myAlpha;
-	}
-
-	myDelay+=myAlpha*(realworld_timestep-myDelay)/100.0f;
-	if(myDelay<0){
-		myDelay=0;
-	}
-	*/
-	//timer->sleepMsec(1000.0f*myDelay);
 
     // Initial eta/range grids were written directly from the CPU state if enabled.
     // Gauges are resolved/placed after initialization, so keep their t=0 readback.
@@ -1936,7 +1904,6 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView * old_state_tex = m_psSimTextureView[sim_idx].get();
 	ID3D11ShaderResourceView * old_gradients_tex = m_psSimTextureView[old_index].get();
 	ID3D11ShaderResourceView * old_old_gradients_tex = m_psSimTextureView[old_old_index].get();
-	ID3D11ShaderResourceView * scratch_gradients_tex = m_psSimTextureView[scratch_index].get();
 	ID3D11ShaderResourceView * st_RHS_tex = st_psRHSTextureView.get();
 	ID3D11ShaderResourceView * u_tex = m_psSimTextureView[TEX_U].get();
     ID3D11ShaderResourceView * v_tex = m_psSimTextureView[TEX_V].get();
@@ -1947,10 +1914,7 @@ void ShallowWaterEngine::timestep()
 	ID3D11ShaderResourceView* yfluxG_tex = m_psSimTextureView[TEX_YFLUX_G].get();
 
 	ID3D11RenderTargetView * new_state_or_h_target = m_psSimRenderTargetView[otherStateSlot(sim_idx)].get();
-    ID3D11RenderTargetView * old_gradients_target = m_psSimRenderTargetView[old_index].get();
-	ID3D11RenderTargetView * old_old_gradients_target = m_psSimRenderTargetView[old_old_index].get();
     ID3D11RenderTargetView * scratch_gradients_target = m_psSimRenderTargetView[scratch_index].get();
-	ID3D11RenderTargetView * st_RHS_target = st_psRHSRenderTargetView.get();
     ID3D11RenderTargetView * u_target = m_psSimRenderTargetView[TEX_U].get();
     ID3D11RenderTargetView * v_target = m_psSimRenderTargetView[TEX_V].get();
     ID3D11RenderTargetView * xflux_target = m_psSimRenderTargetView[TEX_XFLUX].get();
@@ -2083,15 +2047,6 @@ void ShallowWaterEngine::timestep()
         p3_tgt[2] = m_psSimRenderTargetView[F_G_star_scratch_index].get();
     context->OMSetRenderTargets(initSetting.isBoussinesq ? 3 : 2, p3_tgt, nullptr);
 	context->PSSetShader(m_psSimPixelShader[2].get(), 0, 0);
-
-	//TODO: remove these, taking care if they are used anywhere else.
-	if(firstTimeStep){
-		firstTimeStep = false;
-		secondTimeStep = true;
-	}
-	else if (secondTimeStep){
-		secondTimeStep = false;
-	}
 
 	// ID3D11ShaderResourceView * ABCx_tex = st_psTriDigTextureView_ABCx[0].get();
 	// ID3D11ShaderResourceView * ABCy_tex = st_psTriDigTextureView_ABCy[0].get();
@@ -2422,10 +2377,6 @@ void ShallowWaterEngine::timestep()
     cb.g = GetSetting("gravity");
 	cb.boundary_dt = current_timestep;
     cb.total_time = total_time;
-    //SeaWaveSettings('1', cb.sa1, cb.skx1, cb.sky1, cb.so1);
-    //SeaWaveSettings('2', cb.sa2, cb.skx2, cb.sky2, cb.so2);
-    //SeaWaveSettings('3', cb.sa3, cb.skx3, cb.sky3, cb.so3);
-    //SeaWaveSettings('4', cb.sa4, cb.skx4, cb.sky4, cb.so4);
     //cb.sdecay = 0.01f / ny * GetSetting("valley_length");
 
 
@@ -2642,14 +2593,12 @@ void ShallowWaterEngine::afterTimestep()
 	}
 
 }
-void ShallowWaterEngine::resetTimestep(float realworld_dt, float elapsed_time)
+void ShallowWaterEngine::resetTimestep(float /*realworld_dt*/, float elapsed_time)
 {
     static float old_virtual_time = 1;
 	static float old_real_time = 1;
 	const int nx = GetIntSetting("mesh_size_x");
     const int ny = GetIntSetting("mesh_size_y");
-    realworld_timestep = realworld_dt;
-
 
 	static float shift_terrain = GetSetting("Tide/Surge/SLR");
 	if (shift_terrain != GetSetting("Tide/Surge/SLR")){
@@ -4852,7 +4801,6 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
                   &m_psGetStatsRenderTargetView);
 
     sim_idx = TEX_STATE_A;
-	myDelay = 0;
 	old_index = TEX_GRAD_OLD;
 	old_old_index = TEX_GRAD_OLD_OLD;
 	scratch_index = TEX_GRAD_SCRATCH;
@@ -4862,8 +4810,6 @@ void ShallowWaterEngine::createSimTextures(ResetType reset_type)
 	F_G_star_scratch_index = TEX_FG_SCRATCH;
 	F_G_star_predicted_index = TEX_FG_PREDICTED;
     bootstrap_needed = true;
-	firstTimeStep = true;
-	secondTimeStep = false;
 	timeScheme = euler; //initialization
 	timestep_count = 1;
 	correction_steps_count = initSetting.correctionStepsNum;

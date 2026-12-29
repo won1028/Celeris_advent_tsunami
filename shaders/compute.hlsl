@@ -370,21 +370,6 @@ float MinMod(float a, float b, float c)
         : (a < 0 && b < 0 && c < 0) ? max(max(a,b),c) : 0;
 }
 
-void Reconstruct(float west, float here, float east,
-                 out float out_west, out float out_east)
-{
-    // west, here, east = values of U_bar at j-1, j, j+1 (or k-1, k, k+1)
-    // out_west, out_east = reconstructed values of U_west and U_east at (j,k)
-
-	float z1 = TWO_THETA * (here - west);
-	float z2 = (east - west);
-	float z3 = TWO_THETA * (east - here);
-    float dx_grad_over_two = 0.25f * MinMod(z1, z2, z3);
-
-	out_east = here + dx_grad_over_two;
-    out_west = here - dx_grad_over_two;
-}
-
 // Lower theta only for the axis whose three-cell stencil touches a dry cell.
 // A front cell with wet neighbors in the perpendicular axis keeps TWO_THETA.
 // State alpha stores exact integer-valued masks in the existing RGBA32F texture.
@@ -412,33 +397,6 @@ void Reconstruct_Spherical( 			// jewon reconstruct
 	out_west = here - d_west * dx_grad_over_two;
 	out_east = here + d_east * dx_grad_over_two;
 
-}
-
-
-void CorrectW(float B_west, float B_east, float w_bar,
-              inout float w_west, inout float w_east)
-{
-    if (w_east < B_east) {
-        w_east = B_east;
-        w_west = max(B_west, 2 * w_bar - B_east);
-
-    } else if (w_west < B_west) {
-        w_east = max(B_east, 2 * w_bar - B_west);
-        w_west = B_west;
-    }
-}
-
-void WetDryFront(float h_west, float h_here, float h_east, out float type)
-{
-	if (h_here > 0.001) {
-		type = 1; // Wet
-	}
-	else if (h_east > 0.001 || h_west > 0.001) {
-		type = 2; // Wet-dry front
-	}
-	else {
-		type = 3; // Dry
-	}
 }
 
 void CorrectW_rev(float dx, float B_west2, float B_west, float B_here, float B_east, float B_east2, float w_bar, float WL_west, float WL_east, float WR_west, float WR_east, inout float w_west, inout float w_east, out float h_west, out float h_east, out float x_star, out int mod)
@@ -525,18 +483,6 @@ void CorrectW_rev(float dx, float B_west2, float B_west, float B_here, float B_e
 	}
 }
 
-void CalcUV(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
-{
-	// in:  {hN, hE, hS, hW},  {huN, huE, huS, huW},  {hvN, hvE, hvS, hvW}
-	// out: {uN, uE, uS, uW},  {vN, vE, vS, vW}
-	const float4 h2 = h * h;
-	const float4 h4 = h2 * h2;
-	const float4 divide_by_h = sqrt(2.0f) * h / sqrt(h4 + max(h4, epsilon));
-	//const float4 divide_by_h =  h / max(h2 ,epsilon);
-	u = divide_by_h * hu;
-	v = divide_by_h * hv;
-}
-
 void CalcUV2(float4 h, float4 hu, float4 hv, out float4 u, out float4 v)
 {
 	if (h.r > sqrt(sqrt(epsilon))) {
@@ -603,6 +549,7 @@ float CalcUV_Scalar(float h, float hu, float hv, out float u, out float v)
     return divide_by_h;
 }
 
+// Reference for future direction-dependent effective-depth treatments (including BSNQ).
 float CalcUV_Scalar_xy(float hx, float hy, float hu, float hv, out float u, out float v)
 {
 	const float h2x = hx * hx;
@@ -617,6 +564,7 @@ float CalcUV_Scalar_xy(float hx, float hy, float hu, float hv, out float u, out 
 	return divide_by_hx;
 }
 
+// Retained for future dispersive-wave boundary formulations using boundary_epsilon.
 float CalcU_Boundary(float h, float hu)
 {
     const float h2 = h * h;
@@ -788,8 +736,6 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 		CorrectW_rev(dx_global_sph, B_west2, B.a, B_here, B.g, B_east2, in_here.r, wL.a, wL.g, wR.a, wR.g, w.a, w.g, h.a, h.g, dx_local_sph, mod);
 	} else {
 		// Correct the w values to ensure positivity of h
-//		CorrectW(B.a, B.g, in_here.r, w.a, w.g);
-//		h.ga = w.ga - B.ga;
 		h.ga = 0;
 		dx_local_sph = dx_global_sph;
 		mod = 0;
@@ -802,8 +748,6 @@ PASS_1_OUTPUT Pass1(VS_OUTPUT input)
 	}
 	else {
 		// Correct the w values to ensure positivity of h
-//		CorrectW(B.b, B.r, in_here.r, w.b, w.r);
-//		h.rb = w.rb - B.rb;
 		h.rb = 0;
 		dy_local = dy_global;
 		mod2 = 0;
@@ -1922,12 +1866,6 @@ ADD_SOLITARY_OUTPUT AddSolitaryWave(VS_OUTPUT input)
     return output;
 }
 
-
-float CalcSeaLevel( float2 tex_idx)
-{
-    return sea_level;
-}
-
 // Boundary condition shaders
 float4 WestBoundarySolid(VS_OUTPUT input) : SV_TARGET
 {
@@ -2062,7 +2000,7 @@ float4 SouthBoundaryPeriodic(VS_OUTPUT input) : SV_TARGET // SOON
 		//return float4(in_state_real.r, in_state_real.g, in_state_real.b + 6.5f * pow(10, -5), 0); // Feddersen
 }
 
-//  This function is no longer used. I keep it just for reference.
+// Reference for validating dispersive-wave boundary approximations; not called by the solver.
 float calc_wavelength(float T, float d){ // The recursive dispersion relation is troublesome on the GPU, therefore we use an approx formula instead of this function.
 	const float eps = 0.01f;
 	float delta_l = 2.0f * eps;

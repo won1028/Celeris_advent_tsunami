@@ -71,10 +71,13 @@
  * Case 5 : Liu (2019) : Circle
  */
 
-// Selected by the host from model.grid at shader compilation time.
-// Keep Spherical as the default for standalone shader compilation.
+// Selected by the host from model.grid and model.type at shader compilation.
+// Standalone compilation defaults to Spherical NLSW.
 #ifndef SPHERICAL_GRID
 #define SPHERICAL_GRID 1
+#endif
+#ifndef ENABLE_BSNQ
+#define ENABLE_BSNQ 0
 #endif
 
 cbuffer SimConstBuffer : register( b0 )
@@ -119,7 +122,7 @@ cbuffer SimConstBuffer : register( b0 )
 	float NStart; // SOON
 	float NEnd; // SOON
 
-	int isBoussinesq; // jewon
+	int isBoussinesq; // Legacy constant-buffer layout; ENABLE_BSNQ selects the shader.
 	float3 pad_bouss; // jewon
 };
 
@@ -234,15 +237,19 @@ Texture2D<float2> txPeak : register(t17);
 Texture2D<float4> oldGradients : register( t4 );
 Texture2D<float4> oldOldGradients : register( t5 );
 
+#if ENABLE_BSNQ
 // .r = F_star
 // .g = G_star
 // .b = (unused)
-// .a = (unused)
+// .a = simulation time
 Texture2D<float4> F_G_star_oldGradients : register( t8 );
 Texture2D<float4> F_G_star_oldOldGradients : register( t9 );
+#endif
 
 Texture2D<float4> predictedGradients : register( t10 );
+#if ENABLE_BSNQ
 Texture2D<float4> F_G_star_predictedGradients : register( t11 );
+#endif
 
 Texture2D<float4> current_state : register( t12 );
 
@@ -327,7 +334,9 @@ struct PASS_2_OUTPUT {
 struct PASS_3_OUTPUT {
     float4 newState : SV_TARGET0;   // {w, hu, hv, wet/dry mask (refreshed after boundaries)}
     float4 dU_by_dt : SV_TARGET1;   // {dU1/dt, dU2/dt, dU3/dt, unused} U1 is w, U2 and U3 are used to get hu and hv.
+#if ENABLE_BSNQ
 	float4 F_G_star : SV_TARGET2;
+#endif
 };
 
 struct ADD_SOLITARY_OUTPUT {
@@ -1042,6 +1051,7 @@ float3 AdamsBashforthCoef(float dt_n, float dt_n_minus_1, float dt_n_minus_2) {
 	return coef;
 }
 
+#if ENABLE_BSNQ
 // Returns the second order backward derivative at dt_n.
 float SecondOrderBackward(float y_n, float y_n_minus_1, float y_n_minus_2, float dt_n, float dt_n_minus_1, float dt_n_minus_2) {
 	float3 coef;
@@ -1080,6 +1090,7 @@ float3 SecondOrderDerivatives(float y_n, float y_n_minus_1, float y_n_minus_2, f
 	derivatives.b = SecondOrderForward(y_n, y_n_minus_1, y_n_minus_2, dt_n, dt_n_minus_1, dt_n_minus_2);
 	return derivatives;
 }
+#endif
 
 /*
 // === Diagnostics (directional split) ===
@@ -1195,7 +1206,9 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 {
     const int3 idx = GetTexIdx(input);
 
+#if ENABLE_BSNQ
 	const float time_now = F_G_star_oldGradients.Load(idx).a + dt;
+#endif
 
 	const float3 B_here = txBottom.Load(idx); //north, east, here
 	const float BX_west = txBottom.Load(idx + int3(-1,0,0)).g;
@@ -1208,23 +1221,21 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	const float4 in_state_left = txState.Load(idx + int3(-1, 0, 0));   // w, hu, hv, wet/dry mask
 	const float4 in_state_up = txState.Load(idx + int3(0, +1, 0));   // w, hu, hv, wet/dry mask
 	const float4 in_state_down = txState.Load(idx + int3(0, -1, 0));   // w, hu, hv, wet/dry mask
+#if ENABLE_BSNQ
 	const float4 in_state_up_left = txState.Load(idx + int3(-1, +1, 0));
 	const float4 in_state_up_right = txState.Load(idx + int3(+1, +1, 0));
 	const float4 in_state_down_left = txState.Load(idx + int3(-1, -1, 0));
 	const float4 in_state_down_right = txState.Load(idx + int3(+1, -1, 0));
+#endif
 
-	const bool use_bouss = (isBoussinesq != 0); // jewon boussinesq
-
-	float3 myCoefMatx;
-	float3 myCoefMaty;
-	if (use_bouss) {
-		myCoefMatx = coefMatx.Load(idx).rgb;
-		myCoefMaty = coefMaty.Load(idx).rgb;
-	}
-	else {
-		myCoefMatx = float3(0, 1, 0);
-		myCoefMaty = float3(0, 1, 0);
-	}
+#if ENABLE_BSNQ
+	const float3 myCoefMatx = coefMatx.Load(idx).rgb;
+	const float3 myCoefMaty = coefMaty.Load(idx).rgb;
+#else
+	// Identity coefficients for the non-dispersive shallow-water equations.
+	const float3 myCoefMatx = float3(0, 1, 0);
+	const float3 myCoefMaty = float3(0, 1, 0);
+#endif
 
 	const float h = max(0, in_state_here.r - B_here.b);
     const float2 effectiveDepth = txEffectiveDepth.Load(idx);
@@ -1254,6 +1265,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	//const float3 modified_in_state_here= float3(in_state_here.r,h*u,h*v); //sets hu=h*u and hv=h*v
 
 	const float one_over_dx_sph = seclat * one_over_dx;
+#if ENABLE_BSNQ
 	// const float one_over_d2x = one_over_dx * one_over_dx;
 	const float one_over_d2x_sph = one_over_dx_sph * one_over_dx_sph;
 	// const float one_over_d3x = one_over_d2x * one_over_dx;
@@ -1262,7 +1274,6 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	const float one_over_d2y = one_over_dy * one_over_dy;
 	const float one_over_d3y = one_over_d2y * one_over_dy;
 
-	if (use_bouss)
 	{
 #if SPHERICAL_GRID
 		const float sectan_over_R = seclat * tanlat / earth_radius;
@@ -1354,6 +1365,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 							+ dd_by_dx * eta_by_dx_dy);
 		// const float Psi2y = Bcoef_g * (d2_here) * (dd_by_dy * (eta_by_dx_dx + 2*eta_by_dy_dy) + dd_by_dx * eta_by_dx_dy);
 	}
+#endif
 
 	// jewon spherical coordinates source term
 	float continuity_metric = 0.0f;
@@ -1438,6 +1450,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
         + (yfluxG_south - yfluxG_here) * one_over_dy
         + source_term;
 
+#if ENABLE_BSNQ
 /*
 	float F_star = (1.0f / 6.0f * d_here *
 	(dd_by_dx * ((one_over_dy / 2.0f) * (in_state_up.b - in_state_down.b)) +
@@ -1467,6 +1480,7 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	// 	F_star = 0.0f;
 	// 	G_star = 0.0f;
 	// }
+#endif
 
 	// time stepping (third order)
 	float wOut = 0, huOut = 0, hvOut = 0; // SOON
@@ -1485,8 +1499,10 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	{
 		const float4 oldies = oldGradients.Load(idx).rgba;
 		const float4 oldOldies = oldOldGradients.Load(idx).rgba;
+#if ENABLE_BSNQ
 		const float3 F_G_star_oldies = F_G_star_oldGradients.Load(idx).rgb;
 		const float3 F_G_star_oldOldies = F_G_star_oldOldGradients.Load(idx).rgb;
+#endif
 
 		if (timeScheme == 1) //if time scheme is predictor
 		{
@@ -1498,10 +1514,10 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			// 	dt / 12.0f * (23.0f * d_by_dt.b - 16.0f * oldies.b + 5.0f * oldOldies.b) +
 			// 	(2.0f * G_star - 3.0f * F_G_star_oldies.g + F_G_star_oldOldies.g);
 
-			if (use_bouss) { // jewon boussinesq
-				addHu = (2.0f * F_star - 3.0f * F_G_star_oldies.r + F_G_star_oldOldies.r);
-				addHv = (2.0f * G_star - 3.0f * F_G_star_oldies.g + F_G_star_oldOldies.g);
-			}
+#if ENABLE_BSNQ
+			addHu = (2.0f * F_star - 3.0f * F_G_star_oldies.r + F_G_star_oldOldies.r);
+			addHv = (2.0f * G_star - 3.0f * F_G_star_oldies.g + F_G_star_oldOldies.g);
+#endif
 			huOut = myCoefMatx.r * in_state_left.g + myCoefMatx.g * in_state_here.g + myCoefMatx.b * in_state_right.g +
 				dt / 12.0f * (23.0f * d_by_dt.g - 16.0f * oldies.g + 5.0f * oldOldies.g) +
 				addHu; // jewon
@@ -1513,22 +1529,24 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 		{
 			float3 coef = AdamsBashforthCoef(dt, dt_old, dt_old_old);
 
-			float3 derivativesFStar = float3(0,0,0);
-			float3 derivativesGStar = float3(0,0,0);
-			if (use_bouss) { // jewon boussinesq
-				derivativesFStar = SecondOrderDerivatives(F_star, F_G_star_oldies.r, F_G_star_oldOldies.r, dt, dt_old, dt_old_old);
-				derivativesGStar = SecondOrderDerivatives(G_star, F_G_star_oldies.g, F_G_star_oldOldies.g, dt, dt_old, dt_old_old);
-			}
-			// float3 derivativesFStar = SecondOrderDerivatives(F_star, F_G_star_oldies.r, F_G_star_oldOldies.r, dt, dt_old, dt_old_old);
-			// float3 derivativesGStar = SecondOrderDerivatives(G_star, F_G_star_oldies.g, F_G_star_oldOldies.g, dt, dt_old, dt_old_old);
+#if ENABLE_BSNQ
+			const float3 derivativesFStar = SecondOrderDerivatives(F_star, F_G_star_oldies.r, F_G_star_oldOldies.r, dt, dt_old, dt_old_old);
+			const float3 derivativesGStar = SecondOrderDerivatives(G_star, F_G_star_oldies.g, F_G_star_oldOldies.g, dt, dt_old, dt_old_old);
+#endif
 
 			wOut = in_state_here.r + dt / 6.0f * (coef.r * d_by_dt.r + coef.g * oldies.r + coef.b * oldOldies.r);
 			huOut = myCoefMatx.r * in_state_left.g + myCoefMatx.g * in_state_here.g + myCoefMatx.b * in_state_right.g +
-				dt / 6.0f * (coef.r * d_by_dt.g + coef.g * oldies.g + coef.b * oldOldies.g) +
-				dt / 6.0f * (coef.r * derivativesFStar.r + coef.g * derivativesFStar.g + coef.b * derivativesFStar.b);
+				dt / 6.0f * (coef.r * d_by_dt.g + coef.g * oldies.g + coef.b * oldOldies.g)
+#if ENABLE_BSNQ
+				+ dt / 6.0f * (coef.r * derivativesFStar.r + coef.g * derivativesFStar.g + coef.b * derivativesFStar.b)
+#endif
+				;
 			hvOut = myCoefMaty.r * in_state_down.b + myCoefMaty.g * in_state_here.b + myCoefMaty.b * in_state_up.b +
-				dt / 6.0f * (coef.r * d_by_dt.b + coef.g * oldies.b + coef.b * oldOldies.b) +
-				dt / 6.0f * (coef.r * derivativesGStar.r + coef.g * derivativesGStar.g + coef.b * derivativesGStar.b);
+				dt / 6.0f * (coef.r * d_by_dt.b + coef.g * oldies.b + coef.b * oldOldies.b)
+#if ENABLE_BSNQ
+				+ dt / 6.0f * (coef.r * derivativesGStar.r + coef.g * derivativesGStar.g + coef.b * derivativesGStar.b)
+#endif
+				;
 		}
 		else if (timeScheme == 2) // if time scheme is corrector
 		{
@@ -1539,7 +1557,9 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			const float4 current_state_down = current_state.Load(idx + int3(0, -1, 0)).rgba;   // w, hu and hv at down cell (cell avgs, evaluated here)
 
 			const float4 predicted = predictedGradients.Load(idx).rgba;
+#if ENABLE_BSNQ
 			const float3 F_G_star_predicted = F_G_star_predictedGradients.Load(idx).rgb;
+#endif
 
 			wOut = current_state_here.r + dt / 24.0f * (9.0f * d_by_dt.r + 19.0f * predicted.r  - 5.0f *oldies.r  + 1.0f * oldOldies.r);
 
@@ -1549,10 +1569,10 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 			// hvOut = myCoefMaty.r * current_state_down.b + myCoefMaty.g * current_state_here.b + myCoefMaty.b * current_state_up.b +
 			// 	dt/24.0f * (9.0f*d_by_dt.b + 19.0f*predicted.b - 5.0f*oldies.b + 1.0f*oldOldies.b) +
 			// 	G_star - F_G_star_predicted.g;
-			if (use_bouss) { // jewon boussinesq
-				addHu = F_star - F_G_star_predicted.r;
-				addHv = G_star - F_G_star_predicted.g;
-			}
+#if ENABLE_BSNQ
+			addHu = F_star - F_G_star_predicted.r;
+			addHv = G_star - F_G_star_predicted.g;
+#endif
 			huOut = myCoefMatx.r * current_state_left.g + myCoefMatx.g * current_state_here.g + myCoefMatx.b * current_state_right.g +
 				dt/24.0f * (9.0f*d_by_dt.g + 19.0f*predicted.g - 5.0f*oldies.g + 1.0f*oldOldies.g) +
 				addHu; // jewon
@@ -1560,30 +1580,34 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 				dt/24.0f * (9.0f*d_by_dt.b + 19.0f*predicted.b - 5.0f*oldies.b + 1.0f*oldOldies.b) +
 				addHv; // jewon
 
+#if !ENABLE_BSNQ
             // The corrector advances from current_state, the same immutable
             // start-of-step snapshot used by the predictor. Reuse it for the
             // cleanup decision so a predictor removal is not undone simply
             // because its intermediate mask became dry.
-            if (REMOVE_WETDRY_ISLANDS && !use_bouss)
+            if (REMOVE_WETDRY_ISLANDS)
             {
                 RemoveWetDryIsland(current_state_here.a,
                     current_state_left.ra, current_state_right.ra,
                     current_state_down.ra, current_state_up.ra,
                     B_here.b, wOut, huOut, hvOut);
             }
+#endif
 		}
 	}
 
+#if !ENABLE_BSNQ
     // Euler / (adaptive) predictor advance directly from txState.
     // Keep the Boussinesq cyclic-reduction path unchanged: its Pass 3
     // momentum is not yet the final conserved momentum.
-    if (REMOVE_WETDRY_ISLANDS && !use_bouss && timeScheme != 2)
+    if (REMOVE_WETDRY_ISLANDS && timeScheme != 2)
     {
         RemoveWetDryIsland(in_state_here.a,
             in_state_left.ra, in_state_right.ra,
             in_state_down.ra, in_state_up.ra,
             B_here.b, wOut, huOut, hvOut);
     }
+#endif
 
 	// Shallow water momentum reset jewon
 	// {
@@ -1603,9 +1627,11 @@ PASS_3_OUTPUT Pass3Predictor( VS_OUTPUT input )
 	output.newState = result1;
 	float4 result2 = float4(d_by_dt.r, d_by_dt.g, d_by_dt.b, 0.0f);
 	output.dU_by_dt = result2;
+#if ENABLE_BSNQ
 	float4 result3 = float4(F_star, G_star, 0, time_now);
 	//float4 result3 = float4(in_state_up_right.g,in_state_down_right.g,in_state_up_left.g,-1+eta_down_left);
 	output.F_G_star = result3;
+#endif
 
     return output;
 }

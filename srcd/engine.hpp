@@ -260,7 +260,7 @@ private:
         TEX_GRAD_SCRATCH    = 13,
         TEX_GRAD_PREDICTED  = 14,
 
-        // F/G star history (F*, G*, unused, time).
+        // F/G star history (F*, G*, unused, time). BSNQ only.
         TEX_FG_OLD          = 15,
         TEX_FG_OLD_OLD      = 16,
         TEX_FG_SCRATCH      = 17,
@@ -269,7 +269,7 @@ private:
         TEX_RESERVED        = 19, // Not allocated.
 
         TEX_EFFECTIVE_DEPTH = 20, // RG32F: (hx, hy)
-        NUM_OF_TEXTURES     = 21  // Slot count; 20 allocated.
+        NUM_OF_TEXTURES     = 21  // Slot count; 16 NLSW / 20 BSNQ allocated.
     };
 
     // Preserve the existing two-slot state cycle without hard-coded indices.
